@@ -12,6 +12,7 @@ import asyncio
 import json
 import os
 import traceback
+import urllib.parse
 
 from zendriver import cdp
 from zendriver.core.config import Config
@@ -119,12 +120,29 @@ def create_universal_ocr(config_dict):
 
 CONST_TIXCRAFT_TM_MODEL_PATH = "assets/model/tixcraft_tm"
 CONST_DEFAULT_UNIVERSAL_PATH = "assets/model/universal"
-# UTK RWD ticketing sites (kept in sync with CONST_UTK_RWD_TENANTS in
-# platforms/kham.py; nodriver_common must not import platforms). Their 4-char
-# uppercase captcha reads 1/16 with the universal model and 16/16 with the
-# ddddocr builtin model (issue #446).
-CONST_UTK_RWD_OCR_DOMAINS = ["tix.ctbcsports.com", "tix.wdragons.com",
-                             "guardians.fami.life", "tix.fubonbraves.com"]
+# UTK RWD ticketing sites (中職 teams + basketball teams on the same system),
+# keyed by host. Defined here rather than in platforms/kham.py, which imports it,
+# because the OCR pick below needs the hosts and nodriver_common must not import
+# platforms. Their 4-char uppercase captcha reads 1/16 with the universal model
+# and 16/16 with the ddddocr builtin model (issue #446). cookie_prefix picks the
+# cookies taken from accounts.cpbl_cookie for that host, so one pasted string
+# never hands one team's session cookies to another team's site.
+CONST_UTK_RWD_TENANTS = {
+    "tix.ctbcsports.com": {"cookie_prefix": "CTBC_"},       # 中信兄弟 (+ /DEA 中信特攻)
+    "tix.wdragons.com": {"cookie_prefix": "WDRAGONS|"},     # 味全龍
+    "guardians.fami.life": {"cookie_prefix": "FBGUARDIANS|"},  # 富邦悍將
+    "tix.fubonbraves.com": {"cookie_prefix": "FUBONBRAVES|"},  # 臺北富邦勇士 (PLG)
+}
+
+
+def _url_hostname(url):
+    """Lowercase hostname of a URL ("" if none); a bare "host/path" is accepted."""
+    text = (url or "").strip()
+    try:
+        return urllib.parse.urlsplit(text if "//" in text else "//" + text).hostname or ""
+    except ValueError:
+        return ""
+
 
 def create_ocr_for_platform(config_dict):
     """Create the best OCR instance for the current platform.
@@ -159,7 +177,7 @@ def create_ocr_for_platform(config_dict):
             debug.log(f"[OCR] Auto-selected tixcraft_tm model for {homepage}")
             return ocr
 
-    if any(domain in homepage for domain in CONST_UTK_RWD_OCR_DOMAINS):
+    if _url_hostname(homepage) in CONST_UTK_RWD_TENANTS:
         try:
             ocr = ddddocr.DdddOcr(show_ad=False)
             debug = util.create_debug_logger(config_dict)
@@ -1457,7 +1475,7 @@ async def nodriver_fix_headless_client_hints(driver, tab, config_dict):
     userAgentMetadata, which empties Client Hints (userAgentData.brands=[], no
     sec-ch-ua headers). Upstream fix pending: cdpdriver/zendriver PR #293.
     Re-apply the override on this tab with the browser's native metadata.
-    Re-verify with project_browser_probe.py whenever zendriver is upgraded."""
+    Re-verify after upgrading zendriver."""
     debug = util.create_debug_logger(config_dict)
     # Leave driver.config.headless alone: zendriver reads it per Connection and
     # patches each tab's UA on its first send (_prepare_headless, guarded by the
@@ -1468,6 +1486,14 @@ async def nodriver_fix_headless_client_hints(driver, tab, config_dict):
 
     async def _send(cmd):
         return await asyncio.wait_for(asyncio.shield(tab.send(cmd)), 10)
+
+    # Reading the native hints needs the override cleared, which exposes
+    # "HeadlessChrome" until a new override lands. Hold the replacement UA
+    # first, so a failure below can always put a Headless-free UA back.
+    fallback_ua = await _native_user_agent(tab, _send)
+    if not fallback_ua:
+        debug.log("[HEADLESS] Native UA unavailable, Client Hints left as zendriver set them")
+        return False
 
     info = None
     try:
@@ -1491,13 +1517,30 @@ async def nodriver_fix_headless_client_hints(driver, tab, config_dict):
     except Exception as exc:
         debug.log(f"[HEADLESS] Client Hints restore failed: {exc}")
     # Fallback = zendriver's original behavior: never leave "HeadlessChrome" in the UA
+    ua = info["ua"] if isinstance(info, dict) and info.get("ua") else fallback_ua
     try:
-        ua = info["ua"] if isinstance(info, dict) and info.get("ua") else (
-            await asyncio.wait_for(asyncio.shield(tab.evaluate("navigator.userAgent", return_by_value=True)), 10))
         await _send(cdp.network.set_user_agent_override(user_agent=ua.replace("Headless", "")))
     except Exception as exc:
-        debug.log(f"[HEADLESS] UA-only fallback failed: {exc}")
+        debug.log(f"[HEADLESS] UA-only fallback failed, UA may still read HeadlessChrome: {exc}")
     return False
+
+
+async def _native_user_agent(tab, send):
+    """The browser's UA string, read without touching this tab's override.
+    Browser.getVersion reports the browser default; navigator.userAgent (the
+    zendriver-patched UA) is the fallback. Either works once "Headless" is cut."""
+    try:
+        version = await send(cdp.browser.get_version())
+        if isinstance(version, tuple) and len(version) > 3 and version[3]:
+            return version[3]
+    except Exception:
+        pass
+    try:
+        ua = await asyncio.wait_for(asyncio.shield(
+            tab.evaluate("navigator.userAgent", return_by_value=True)), 10)
+    except Exception:
+        return None
+    return ua if isinstance(ua, str) and ua else None
 
 
 async def _read_native_client_hints(tab):

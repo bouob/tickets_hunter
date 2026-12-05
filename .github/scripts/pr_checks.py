@@ -26,14 +26,23 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 
-# Emoji blocks: pictographs (U+1F000-1FFFF), misc symbols and dingbats
-# (U+2600-27BF), variation selectors (U+FE00-FE0F). Built with chr() so this
-# file itself stays plain ASCII.
-EMOJI_RE = re.compile("[%s-%s%s-%s%s-%s]" % (
-    chr(0x1F000), chr(0x1FFFF), chr(0x2600), chr(0x27BF), chr(0xFE00), chr(0xFE0F)))
+# Emoji code points: pictographs (U+1F000-1FFFF); misc symbols and dingbats
+# (U+2600-27BF) minus the dingbat circled digits (U+2776-2793), which are not
+# emoji; the emoji in misc technical (watch, hourglass, media controls) and in
+# misc symbols and arrows (large squares, star, circle); variation selectors
+# (U+FE00-FE0F). Built with chr() so this file itself stays plain ASCII.
+_EMOJI_RANGES = [
+    (0x1F000, 0x1FFFF), (0x2600, 0x2775), (0x2794, 0x27BF),
+    (0x231A, 0x231B), (0x23E9, 0x23F3), (0x23F8, 0x23FA),
+    (0x2B1B, 0x2B1C), (0x2B50, 0x2B50), (0x2B55, 0x2B55), (0xFE00, 0xFE0F),
+]
+EMOJI_RE = re.compile("[%s]" % "".join("%s-%s" % (chr(lo), chr(hi)) for lo, hi in _EMOJI_RANGES))
+# IGNORECASE: Windows file names are case-insensitive, so Settings.json or .ENV
+# is the same secret file.
 FORBIDDEN_PATH_RE = re.compile(
     r"(^|/)settings\.json$|^src/profiles/|^src/instances/|(^|/)config_launcher\.json$"
-    r"|(^|/)\.env(\..*)?$|(^|/)\.mcp\.json$|(^|/)chrome_profile/|(^|/)user_data/"
+    r"|(^|/)\.env(\..*)?$|(^|/)\.mcp\.json$|(^|/)chrome_profile/|(^|/)user_data/",
+    re.IGNORECASE,
 )
 VERBOSE_PRINT_RE = re.compile(r"if\s+[\w.\[\]\"']*verbose[\w.\[\]\"']*\s*:\s*print\(")
 
@@ -41,9 +50,11 @@ VERBOSE_PRINT_RE = re.compile(r"if\s+[\w.\[\]\"']*verbose[\w.\[\]\"']*\s*:\s*pri
 def git(*args):
     # quotePath=false: otherwise non-ASCII paths come back as "src/\346..."
     # and neither the path patterns nor the "+++ b/" parser would match them.
+    # errors="replace": a file that is not UTF-8 must not crash the script; its
+    # bytes become U+FFFD and check_added_lines reports the file.
     return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=ROOT,
                           capture_output=True, text=True, encoding="utf-8",
-                          check=True).stdout
+                          errors="replace", check=True).stdout
 
 
 def check_compile(errors):
@@ -70,7 +81,11 @@ def added_lines(base):
 
 
 def check_added_lines(base, errors, warnings):
+    undecodable = set()
     for path, line in added_lines(base):
+        if "\ufffd" in line and path not in undecodable:
+            undecodable.add(path)
+            warnings.append(f"[encoding] {path}: added lines are not valid UTF-8, emoji check may miss them")
         if EMOJI_RE.search(line):
             errors.append(f"[emoji] {path}: emoji on an added line")
         if VERBOSE_PRINT_RE.search(line):
@@ -101,7 +116,9 @@ def resolve_from(own, node):
 
 
 def module_imports(path, own):
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    # Bytes, not text: ast.parse then honours a BOM or a PEP 263 coding line the
+    # same way py_compile does, instead of failing on a file that compiles.
+    tree = ast.parse(path.read_bytes(), filename=str(path))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:

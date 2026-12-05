@@ -61,6 +61,11 @@ CONST_FAMI_POLL_INTERVAL = 0.2
 # (.purchase-detail) appears. Until then the ticket step is still on screen, so
 # the next loop must not submit again. Same URL + time guard as FunOne.
 CONST_FAMI_SUBMIT_COOLDOWN = 5.0
+# After 我要購票 the page needs a moment to show a dialog or go to /Sales/;
+# clicking again on every loop pass meanwhile restarts the site's flow.
+CONST_FAMI_BUY_CLICK_COOLDOWN = 2.0
+# Tries of one answer whose result could not be read before giving up on it
+CONST_FAMI_VERIFY_UNKNOWN_MAX = 3
 # Floor for the /Home -> homepage redirect, same 3 s as the other platforms
 CONST_FAMI_MIN_REDIRECT_INTERVAL = 3
 # User-facing (shown without verbose): only the user can fix the setting
@@ -244,6 +249,11 @@ async def nodriver_fami_activity(tab, config_dict):
     if not page_state.get("canBuy"):
         return False
 
+    if time.time() - _state.get("buy_click_time", 0) < CONST_FAMI_BUY_CLICK_COOLDOWN:
+        _fami_log_throttled("buy_wait_log_time",
+                            "[FAMI ACTIVITY] Buy clicked, waiting for the page to respond", debug)
+        return False
+
     try:
         clicked = await tab.evaluate('''
             (() => {
@@ -260,6 +270,7 @@ async def nodriver_fami_activity(tab, config_dict):
         return False
 
     if clicked is True:
+        _state["buy_click_time"] = time.time()
         debug.log("[FAMI ACTIVITY] Buy button clicked (#buyWaiting)")
         return True
     return False
@@ -310,13 +321,15 @@ def _fami_answer_result_js(fields) -> str:
            json.dumps(fields["error"]), json.dumps(fields["error"]))
 
 
-def _fami_is_wrong_answer(kind, result) -> bool:
+def _fami_answer_outcome(kind, result) -> str:
+    """'accepted' once the dialog closed, 'wrong' for the site's wrong-answer
+    message, 'unknown' while it is still open with no or other text."""
     if not result.get("open"):
-        return False
+        return "accepted"
     error = result.get("error", "")
     if kind == "buy":
-        return CONST_FAMI_WRONG_ANSWER_TEXT in error
-    return bool(error)
+        return "wrong" if CONST_FAMI_WRONG_ANSWER_TEXT in error else "unknown"
+    return "wrong" if error else "unknown"
 
 
 async def _fami_wait_answer_result(tab, config_dict, fields):
@@ -369,6 +382,7 @@ async def nodriver_fami_verify(tab, config_dict, fail_list=None):
         return False, fail_list
     kind = "buy" if page_state.get("buy") else "pref" if page_state.get("pref") else None
     if kind is None:
+        _state.pop("verify_unknown", None)
         return True, fail_list
     fields = CONST_FAMI_QUESTION_FIELDS[kind]
 
@@ -388,13 +402,26 @@ async def nodriver_fami_verify(tab, config_dict, fail_list=None):
     if submitted is not True:
         return False, fail_list
 
-    debug.log(f"[FAMI VERIFY] Answer submitted ({kind}): {answer}")
+    # Answers can be member codes or serials: log the position, not the value
+    answer_tag = f"#{answer_list.index(answer) + 1} ({len(answer)} chars)"
+    debug.log(f"[FAMI VERIFY] Answer {answer_tag} submitted ({kind})")
     result = await _fami_wait_answer_result(tab, config_dict, fields)
     if result is None:
         return False, fail_list
-    if _fami_is_wrong_answer(kind, result):
+    outcome = _fami_answer_outcome(kind, result)
+    unknown = _state.setdefault("verify_unknown", {})
+    if outcome == "unknown":
+        # Not proof of success: the next pass reads the dialog again and may
+        # retry, but one answer is given up after CONST_FAMI_VERIFY_UNKNOWN_MAX
+        unknown[answer] = unknown.get(answer, 0) + 1
+        debug.log(f"[FAMI VERIFY] Answer {answer_tag} result unclear "
+                  f"({unknown[answer]}/{CONST_FAMI_VERIFY_UNKNOWN_MAX})")
+        if unknown[answer] < CONST_FAMI_VERIFY_UNKNOWN_MAX:
+            return False, fail_list
+    unknown.pop(answer, None)
+    if outcome != "accepted":
         fail_list.append(answer)
-        debug.log(f"[FAMI VERIFY] Wrong answer, added to fail_list: {fail_list}")
+        debug.log(f"[FAMI VERIFY] Answer {answer_tag} failed, fail_list size: {len(fail_list)}")
         return False, fail_list
 
     debug.log("[FAMI VERIFY] Answer accepted")
@@ -402,7 +429,7 @@ async def nodriver_fami_verify(tab, config_dict, fail_list=None):
 
 def _fami_ticket_rows_js() -> str:
     """Script that lists ticket type rows: text and the counts each select offers."""
-    return '''
+    return r'''
         (() => [...document.querySelectorAll('.ticket')].map((row, idx) => {
             const select = row.querySelector('select');
             return {
@@ -430,6 +457,19 @@ def _fami_set_ticket_count_js(row_idx, ticket_number) -> str:
     ''' % (int(row_idx), json.dumps(str(ticket_number)))
 
 
+def _fami_is_excluded_text(config_dict, text):
+    """True when text matches keyword_exclude.
+
+    util.is_row_match_keyword counts an empty row as a match, which would drop
+    a row whose text has not rendered yet; a blank row is never excluded here.
+    """
+    if not config_dict.get("keyword_exclude", ""):
+        return False
+    if not util.format_keyword_string(text):
+        return False
+    return util.reset_row_text_if_match_keyword_exclude(config_dict, text)
+
+
 def fami_pick_ticket_row(rows, config_dict, ticket_number, debug):
     """Stage 6: first ticket type row that offers ticket_number and is not excluded.
 
@@ -444,7 +484,7 @@ def fami_pick_ticket_row(rows, config_dict, ticket_number, debug):
     wanted = str(ticket_number)
     for row in rows:
         text = row.get("text", "")
-        if config_dict.get("keyword_exclude", "") and                 util.reset_row_text_if_match_keyword_exclude(config_dict, text):
+        if _fami_is_excluded_text(config_dict, text):
             debug.log(f"[FAMI TICKET] Excluded by keyword_exclude: {text[:40]}")
             continue
         if wanted not in row.get("values", []):
@@ -465,7 +505,7 @@ def fami_filter_excluded_rows(rows, config_dict, debug, tag):
     kept = []
     for row in rows:
         text = row.get("txt", row.get("text", ""))
-        if util.reset_row_text_if_match_keyword_exclude(config_dict, text):
+        if _fami_is_excluded_text(config_dict, text):
             debug.log(f"[{tag}] Excluded by keyword_exclude: {text[:50]}")
         else:
             kept.append(row)
@@ -544,8 +584,15 @@ async def nodriver_fami_date_auto_select(tab, config_dict, last_activity_url):
             elif isinstance(formated_area_list_result, list):
                 formated_area_list = formated_area_list_result
 
-        debug.log(f"[FAMI DATE] Found {len(formated_area_list)} date rows with buy button")
+        row_count = len(formated_area_list)
+        debug.log(f"[FAMI DATE] Found {row_count} date rows with buy button")
         formated_area_list = fami_filter_excluded_rows(formated_area_list, config_dict, debug, "FAMI DATE")
+        if row_count > 0 and not formated_area_list:
+            # Dates are on sale but all excluded: not the coming-soon empty list,
+            # so do not reload the page for it
+            _fami_log_throttled("date_excluded_log_time",
+                                f"[FAMI DATE] All {row_count} date rows excluded by keyword_exclude", debug)
+            return False
 
         if len(formated_area_list) > 0:
             if len(date_keyword) == 0:
@@ -856,6 +903,21 @@ async def nodriver_fami_ticket_agree(tab, config_dict):
     return ticked
 
 
+def _fami_notify_no_ticket_type(config_dict, url, ticket_number, debug):
+    """Tell the user once per ticket page that no ticket type fits.
+
+    The bot does not buy a different count on its own, so the user has to
+    change 票數 / 排除關鍵字 or pick a ticket type by hand.
+    """
+    if _state.get("no_ticket_type_url") == url:
+        return
+    _state["no_ticket_type_url"] = url
+    debug.log(f"[FAMI TICKET] No ticket type offers {ticket_number} ticket(s) "
+              "(or all are excluded); not buying a different count - pick one by hand")
+    if config_dict.get("advanced", {}).get("play_sound", {}).get("ticket", True):
+        play_sound_while_ordering(config_dict)
+
+
 async def nodriver_fami_ticket_select(tab, config_dict):
     """
     FamiTicket ticket selection page handling
@@ -884,9 +946,12 @@ async def nodriver_fami_ticket_select(tab, config_dict):
         debug.log(f"[FAMI TICKET] Selecting ticket number: {ticket_number}")
 
         rows = await tab.evaluate(_fami_ticket_rows_js())
-        target_idx = fami_pick_ticket_row(rows if isinstance(rows, list) else [],
-                                          config_dict, ticket_number, debug)
+        rows = rows if isinstance(rows, list) else []
+        target_idx = fami_pick_ticket_row(rows, config_dict, ticket_number, debug)
         if target_idx is None:
+            # No rows yet is a blank render, not a reason to alert the user
+            if rows:
+                _fami_notify_no_ticket_type(config_dict, current_url, ticket_number, debug)
             return False
 
         select_result = await tab.evaluate(_fami_set_ticket_count_js(target_idx, ticket_number))

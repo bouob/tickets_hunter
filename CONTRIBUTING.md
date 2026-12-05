@@ -167,7 +167,7 @@ git push origin fix/123-ticketplus-date-list
 - [ ] PR 的「驗證證據」已寫明實際跑過的平台、活動類型與走到哪一頁
 - [ ] 無敏感資訊（密碼、API key 等）
 
-> PR 有兩項自動檢查：偵測不到 Issue 連結時會標記失敗並留言提醒，補上編號後會自動通過；
+> PR 有兩項自動檢查：偵測不到 Issue 連結時會標記失敗，補法寫在該次檢查的 Summary，補上編號後會自動通過；
 > `PR Checks` 會跑和本機相同的 `pr_checks.py`。
 
 ## 程式碼規範

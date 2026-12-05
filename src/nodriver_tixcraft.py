@@ -794,7 +794,10 @@ async def main(args):
             initial_tab = driver.main_tab
             if initial_tab:
                 if config_dict["advanced"]["headless"]:
-                    await nodriver_fix_headless_client_hints(driver, initial_tab, config_dict)
+                    if not await nodriver_fix_headless_client_hints(driver, initial_tab, config_dict):
+                        util.create_debug_logger(config_dict).log(
+                            "[HEADLESS] Warning: native Client Hints not restored; "
+                            "navigator.userAgentData may be empty (detectable)")
                 await nodrver_block_urls(initial_tab, config_dict)
             tab = await nodriver_goto_homepage(driver, config_dict)
             if tab is None:

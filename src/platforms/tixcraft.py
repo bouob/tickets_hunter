@@ -81,6 +81,10 @@ _state = {}
 # missing input as "no captcha" and ends the OCR loop on the first pass.
 CONST_TICKETMASTER_CAPTCHA_WAIT_SEC = 6.0
 
+# Seconds nodriver_fill_verify_form waits for TixCraft's jQuery submit handler
+# before submitting anyway (the handler may be undetectable after a site change).
+CONST_TIXCRAFT_VERIFY_READY_WAIT_SEC = 3.0
+
 
 # Keywords that identify serial-number / membership-code / promo-code style
 # verify prompts -- i.e. prompts the discount_code setting can actually answer.
@@ -1516,7 +1520,8 @@ async def nodriver_fill_verify_form(tab, config_dict, inferred_answer_string, fa
                     return {{
                         exists: true,
                         value: input.value || "",
-                        ready: document.readyState === "complete" || !!events.submit
+                        ready: document.readyState === "complete" || !!events.submit,
+                        page: performance.timeOrigin
                     }};
                 }}
                 return {{ exists: false, value: "", ready: false }};
@@ -1531,10 +1536,21 @@ async def nodriver_fill_verify_form(tab, config_dict, inferred_answer_string, fa
         # TixCraft binds the ajax submit handler on jQuery ready. Submitting
         # before that posts the form natively: the page reloads, no alert
         # appears, and the answer is already in fail_list, so it never resends.
+        # The wait is capped per document (timeOrigin) so a site change that
+        # hides the handler does not block submitting forever.
         if len(inferred_answer_string) > 0 and not input_info.get('ready', False):
-            debug.log("[VERIFY FORM] Page still loading, waiting before submit")
-            await asyncio.sleep(check_input_interval)
-            return is_answer_sent, fail_list
+            page_id = input_info.get('page')
+            ready_wait = _state.get("verify_ready_wait")
+            if not ready_wait or ready_wait[0] != page_id:
+                ready_wait = (page_id, time.time())
+                _state["verify_ready_wait"] = ready_wait
+            if time.time() - ready_wait[1] < CONST_TIXCRAFT_VERIFY_READY_WAIT_SEC:
+                debug.log("[VERIFY FORM] Page still loading, waiting before submit")
+                await asyncio.sleep(check_input_interval)
+                return is_answer_sent, fail_list
+            debug.log(f"[VERIFY FORM] Submit handler not detected after {CONST_TIXCRAFT_VERIFY_READY_WAIT_SEC:.0f}s, submitting anyway")
+        else:
+            _state.pop("verify_ready_wait", None)
 
         inputed_value = input_info.get('value', '')
 
@@ -1599,6 +1615,7 @@ async def nodriver_fill_verify_form(tab, config_dict, inferred_answer_string, fa
                     debug.log(f"[VERIFY FORM] Failed to click button: {btn_exc}")
 
             if is_button_clicked:
+                _state.pop("verify_ready_wait", None)
                 is_answer_sent = True
                 fail_list.append(inferred_answer_string)
                 debug.log(f"[VERIFY FORM] Answer sent, attempt #{len(fail_list)}")

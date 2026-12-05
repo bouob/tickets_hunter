@@ -1982,30 +1982,29 @@ async def nodriver_hkticketing_type02_next_button_press(tab, config_dict=None):
     is_button_clicked = False
 
     try:
-        # Label varies by event type (下一步 / 立即購買 / 選座購買), so locate the
-        # bottom bar button first and fall back to label matching.
+        # Label varies by event type (下一步 / 立即購買 / 購買自行選位). Search the
+        # bottom bar buttons first, then every button; within each pass, labels
+        # are tried in CONST_HKTICKETING_TYPE02_SUBMIT_TEXTS order, not DOM order.
         result = await tab.evaluate('''
             (function() {
                 const submitTexts = %s;
                 const isUsable = (btn) => !btn.disabled && btn.offsetParent !== null;
-                const barButtons = document.querySelectorAll(
+                const pick = (buttons, via) => {
+                    const usable = Array.from(buttons).filter(isUsable);
+                    for (const label of submitTexts) {
+                        const needle = label.toLowerCase();
+                        const btn = usable.find((b) => (b.innerText || '').trim().toLowerCase().includes(needle));
+                        if (btn) {
+                            const text = (btn.innerText || '').trim();
+                            btn.click();
+                            return { clicked: true, text: text, via: via };
+                        }
+                    }
+                    return null;
+                };
+                return pick(document.querySelectorAll(
                     '[class*="btnWrapper___"] button, [class*="confirmWrap___"] button'
-                );
-                for (const btn of barButtons) {
-                    const text = (btn.innerText || '').trim();
-                    if (isUsable(btn) && submitTexts.some((t) => text.toLowerCase().includes(t.toLowerCase()))) {
-                        btn.click();
-                        return { clicked: true, text: text, via: 'bar' };
-                    }
-                }
-                for (const btn of document.querySelectorAll('button')) {
-                    const text = (btn.innerText || '').trim();
-                    if (isUsable(btn) && submitTexts.some((t) => text.toLowerCase().includes(t.toLowerCase()))) {
-                        btn.click();
-                        return { clicked: true, text: text, via: 'text' };
-                    }
-                }
-                return { clicked: false };
+                ), 'bar') || pick(document.querySelectorAll('button'), 'text') || { clicked: false };
             })();
         ''' % json.dumps(CONST_HKTICKETING_TYPE02_SUBMIT_TEXTS, ensure_ascii=False))
 

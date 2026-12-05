@@ -36,6 +36,7 @@ from nodriver_common import (
     CONST_FROM_TOP_TO_BOTTOM,
     CONST_MAXBOT_ANSWER_ONLINE_FILE,
     CONST_MAXBOT_INT28_FILE,
+    CONST_UTK_RWD_TENANTS,
 )
 
 __all__ = [
@@ -81,6 +82,7 @@ CONST_KHAM_RELOAD_SETTLE = 0.5
 CONST_KHAM_LOGIN_CAPTCHA_LENGTH = 4
 CONST_KHAM_LOGIN_CAPTCHA_VALUE_JS = '(() => { const el = document.querySelector("#CHK"); return el ? el.value : ""; })()'
 CONST_KHAM_LOGIN_CAPTCHA_SRC_JS = '(() => { const el = document.getElementById("chk_pic"); return el ? el.src : ""; })()'
+CONST_KHAM_LOGIN_CAPTCHA_CLEAR_JS = '(() => { const el = document.querySelector("#CHK"); if (el) el.value = ""; return !!el; })()'
 
 # Seat mode on the kham area page (#458): see _kham_read_seat_mode. buyC left
 # unset 300 ms after DOMContentLoaded means the page has no ready handler that
@@ -105,16 +107,20 @@ CONST_KHAM_SEAT_MODE_POLL = 0.1
 # Presale box shown by VipSellCheck() after 立即訂購 on UTK0201_00 (#456).
 # The home page also has a .popoutBG (an ad banner), so the box is only the
 # one holding #ID1 and a DoVIPLogin 送出. #TR2 (#ID2) is shown only for the
-# account + password kind (AUTHENTICATION_TYPE 1).
+# account + password kind (AUTHENTICATION_TYPE 1). The banner may come first in
+# the DOM, so every .popoutBG is checked, not just the first.
+CONST_KHAM_VIP_POPUP_FIND_JS = '''
+    const findVipPopup = () => Array.from(document.querySelectorAll('.popoutBG')).find((el) =>
+        getComputedStyle(el).display !== 'none'
+        && el.querySelector('#ID1') && el.querySelector('#L_ID1')
+        && el.querySelector('button[onclick*="DoVIPLogin"]')) || null;
+'''
 CONST_KHAM_VIP_POPUP_JS = '''
-(() => {
-    const popup = document.querySelector('.popoutBG');
-    if (!popup || getComputedStyle(popup).display === 'none') return { open: false };
+(() => {''' + CONST_KHAM_VIP_POPUP_FIND_JS + '''
+    const popup = findVipPopup();
+    if (!popup) return { open: false };
     const input = popup.querySelector('#ID1');
     const label = popup.querySelector('#L_ID1');
-    if (!input || !label || !popup.querySelector('button[onclick*="DoVIPLogin"]')) {
-        return { open: false };
-    }
     const tr2 = popup.querySelector('#TR2');
     return {
         open: true,
@@ -145,6 +151,8 @@ CONST_KHAM_VIP_CARD_KEYWORDS = ("信用卡", "卡號")
 CONST_KHAM_VIP_WEAK_CODE_KEYWORDS = ("認證", "通關", "代號")
 CONST_KHAM_VIP_CARD_LENGTH_RE = re.compile(r"前([6６六8８八])[碼位]")
 CONST_KHAM_VIP_CARD_DIGITS = {"6": 6, "６": 6, "六": 6, "8": 8, "８": 8, "八": 8}
+# Tries to fill and send the presale box before it is left to the user.
+CONST_KHAM_VIP_SEND_MAX_TRIES = 3
 
 
 def _parse_remaining_seats(row_text):
@@ -194,15 +202,7 @@ _state = {}
 # page carries (#MASTER_ACCOUNT, #MASTER_PASSWORD, #MASTER_CHK, doMasterLogin()).
 # ====================================================================================
 
-# Per-site differences, keyed by host. cookie_prefix picks the cookies taken from
-# accounts.cpbl_cookie for that host, so one pasted string never hands one
-# team's session cookies to another team's site.
-CONST_UTK_RWD_TENANTS = {
-    "tix.ctbcsports.com": {"cookie_prefix": "CTBC_"},       # 中信兄弟 (+ /DEA 中信特攻)
-    "tix.wdragons.com": {"cookie_prefix": "WDRAGONS|"},     # 味全龍
-    "guardians.fami.life": {"cookie_prefix": "FBGUARDIANS|"},  # 富邦悍將
-    "tix.fubonbraves.com": {"cookie_prefix": "FUBONBRAVES|"},  # 臺北富邦勇士 (PLG)
-}
+# Per-site differences live in CONST_UTK_RWD_TENANTS (nodriver_common), keyed by host.
 CONST_UTK_RWD_PAGE_PATTERN = re.compile(r"UTK(\d{2})(\d{2})_(\w*)", re.IGNORECASE)
 CONST_UTK_RWD_HOME_PAGE = "utk0101_"
 # 味全龍's cart is /UTK0206_02, the other two /UTK0206_: both are the checkout.
@@ -658,8 +658,11 @@ async def nodriver_kham_login(tab, account, password, ocr=None, config_dict=None
             debug.log("Input password fail:", exc)
 
     # nodriver_kham_captcha() may have filled #CHK already this round; typing
-    # again would append to it.
-    captcha_value = await _kham_login_captcha_value(tab)
+    # again would append to it. None: the field could not be read, so skip
+    # this round rather than guess.
+    captcha_value = await _kham_login_fresh_captcha_value(tab, debug)
+    if captcha_value is None:
+        return ret
 
     # Handle captcha with OCR
     is_captcha_sent = False
@@ -754,14 +757,38 @@ async def nodriver_kham_login(tab, account, password, ocr=None, config_dict=None
 
 
 async def _kham_login_captcha_value(tab):
-    """Stage 2: the text already in the login captcha field (#CHK)."""
+    """Stage 2: the text already in the login captcha field (#CHK), or None
+    when it could not be read."""
     try:
         value = await tab.evaluate(CONST_KHAM_LOGIN_CAPTCHA_VALUE_JS)
     except Exception:
-        return ""
+        return None
     value = (value or "").strip()
     # The field may show its placeholder text as a value.
     return "" if value == "驗證碼" else value
+
+
+async def _kham_login_fresh_captcha_value(tab, debug):
+    """Stage 2: the #CHK text to use for the image now shown, "" when the field
+    needs a new answer, None when the page could not be read (skip the round).
+
+    A wrong answer swaps the image but may keep the old text in #CHK. That
+    text was already rejected; with the new image it would form a new submit
+    key and go out again, so it is cleared for a fresh OCR read.
+    """
+    captcha_value = await _kham_login_captcha_value(tab)
+    submitted = _state.get("kham_login_submitted")
+    if not captcha_value or not submitted or submitted[1] != captcha_value:
+        return captcha_value
+    try:
+        if await tab.evaluate(CONST_KHAM_LOGIN_CAPTCHA_SRC_JS) == submitted[0]:
+            return captcha_value
+        await tab.evaluate(CONST_KHAM_LOGIN_CAPTCHA_CLEAR_JS)
+    except Exception as exc:
+        debug.log(f"[KHAM LOGIN] Stale captcha check failed: {exc}")
+        return None
+    debug.log("[KHAM LOGIN] Captcha image changed, cleared the rejected answer")
+    return ""
 
 async def nodriver_kham_go_buy_redirect(tab, domain_name):
     """
@@ -944,7 +971,9 @@ async def nodriver_kham_vip_auto_fill(tab, config_dict):
     Returns True while the box is open: the caller must not click 立即訂購
     again, since VipSellCheck() clears #ID1/#ID2 every time it runs. Each
     label/value pair is sent once until the page is left, so a rejected code
-    does not loop; a two-field box or a missing setting waits for the user.
+    does not loop; a send that fails is retried up to
+    CONST_KHAM_VIP_SEND_MAX_TRIES times. A two-field box or a missing setting
+    waits for the user.
     """
     debug = util.create_debug_logger(config_dict)
     try:
@@ -958,20 +987,30 @@ async def nodriver_kham_vip_auto_fill(tab, config_dict):
     label = popup.get("label", "")
     value = "" if popup.get("twoField") else kham_vip_answer(config_dict, label)
     sent = _state.setdefault("vip_sent", set())
+    failures = _state.setdefault("vip_send_failures", {})
     key = (label, value)
-    if not value or key in sent or popup.get("hasValue"):
+    # A failed try may have filled #ID1 before it broke, so hasValue only
+    # stops a first try (that text is the user's).
+    typed = popup.get("hasValue") and not failures.get(key)
+    if (not value or key in sent or typed
+            or failures.get(key, 0) >= CONST_KHAM_VIP_SEND_MAX_TRIES):
         if _state.get("vip_waiting_label") != label:
             _state["vip_waiting_label"] = label
             debug.log(f"[KHAM VIP] Presale box '{label}' left for manual input")
         return True
 
-    sent.add(key)
     try:
         is_sent = await tab.evaluate(_kham_vip_submit_js(value))
     except Exception as exc:
         debug.log(f"[KHAM VIP] Submit failed: {exc}")
+        is_sent = False
+    if is_sent is True:
+        sent.add(key)
+        debug.log(f"[KHAM VIP] Presale box '{label}' filled ({len(value)} chars) and submitted")
         return True
-    debug.log(f"[KHAM VIP] Presale box '{label}' filled ({len(value)} chars), submitted: {is_sent}")
+    failures[key] = failures.get(key, 0) + 1
+    debug.log(f"[KHAM VIP] Presale box '{label}' not submitted "
+              f"(try {failures[key]}/{CONST_KHAM_VIP_SEND_MAX_TRIES})")
     return True
 
 
@@ -980,7 +1019,8 @@ def _kham_vip_submit_js(value):
     return f'''
         (function() {{
             {CONST_NATIVE_INPUT_SETTER_JS}
-            const popup = document.querySelector('.popoutBG');
+            {CONST_KHAM_VIP_POPUP_FIND_JS}
+            const popup = findVipPopup();
             const input = popup && popup.querySelector('#ID1');
             const btn = popup && popup.querySelector('button[onclick*="DoVIPLogin"]');
             if (!input || !btn) return false;
@@ -2608,6 +2648,7 @@ async def nodriver_kham_main(tab, url, config_dict, ocr):
     else:
         # A presale code is sent once per visit to the performance list.
         _state.pop("vip_sent", None)
+        _state.pop("vip_send_failures", None)
         _state.pop("vip_waiting_label", None)
 
     # UDN specific handling

@@ -66,6 +66,8 @@ FANSIGO_BASE_URL = "https://go.fansi.me/"
 CONST_FANSIGO_LANG_COOKIE = "fansi:lang"
 CONST_FANSIGO_SUPPORTED_LANGS = ("zh", "en")
 CONST_FANSIGO_DEFAULT_LANG = "zh"
+# Main loop ticks that may retry a failed language cookie read
+CONST_FANSIGO_LANG_CHECK_MAX_ATTEMPTS = 3
 
 # Page texts in Chinese and English. A new profile that opens a show page
 # directly gets English saved in the fansi:lang cookie. Compared in lower case.
@@ -337,6 +339,16 @@ async def nodriver_fansigo_set_lang(tab, config_dict) -> bool:
     Returns:
         bool: True when the cookie was changed and the page needs a reload
     """
+    return await _fansigo_check_lang(tab, config_dict) is True
+
+
+async def _fansigo_check_lang(tab, config_dict):
+    """Read the language cookie and switch an unsupported value to Chinese.
+
+    Returns:
+        bool | None: True when switched, False when no change is needed,
+        None when the cookie could not be read or written
+    """
     debug = util.create_debug_logger(config_dict)
     try:
         cookies = await tab.send(cdp.network.get_cookies(urls=[FANSIGO_BASE_URL]))
@@ -356,7 +368,29 @@ async def nodriver_fansigo_set_lang(tab, config_dict) -> bool:
         return True
     except Exception as exc:
         debug.log(f"[FANSIGO] Error checking site language: {exc}")
+        return None
+
+
+async def _fansigo_check_lang_once(tab, config_dict, debug) -> bool:
+    """Check the site language until one check succeeds, with a bounded retry.
+
+    Returns:
+        bool: True when the cookie was changed and the page needs a reload
+    """
+    if _state.get("is_lang_checked"):
         return False
+    attempts = _state.get("lang_check_attempts", 0)
+    if attempts >= CONST_FANSIGO_LANG_CHECK_MAX_ATTEMPTS:
+        return False
+
+    _state["lang_check_attempts"] = attempts + 1
+    result = await _fansigo_check_lang(tab, config_dict)
+    if result is None:
+        if attempts + 1 >= CONST_FANSIGO_LANG_CHECK_MAX_ATTEMPTS:
+            debug.log(f"[FANSIGO] Site language check failed {attempts + 1} times, giving up")
+        return False
+    _state["is_lang_checked"] = True
+    return result
 
 
 async def nodriver_fansigo_signin(tab, url, config_dict):
@@ -589,7 +623,9 @@ def fansigo_filter_excluded_shows(shows, config_dict, debug) -> list:
 
     kept = []
     for show in shows:
-        if util.reset_row_text_if_match_keyword_exclude(config_dict, show["text"]):
+        # util treats empty text as a match, so a show without text is kept
+        show_text = (show.get("text") or "").strip()
+        if show_text and util.reset_row_text_if_match_keyword_exclude(config_dict, show_text):
             debug.log(f"[FANSIGO] Show excluded by keyword_exclude: {show['name']}")
         else:
             kept.append(show)
@@ -858,16 +894,43 @@ def _fansigo_quantity_js(section_index, action="read") -> str:
 
 
 async def _fansigo_quantity_step(tab, section_index, action, debug):
-    """Run one quantity action and return the rendered quantity (None if unreadable)."""
+    """Run one quantity action and return the rendered quantity.
+
+    Returns:
+        int | None: the shown quantity, or None when the script failed or the
+        quantity is unreadable
+    """
     result = await tab.evaluate(_fansigo_quantity_js(section_index, action))
     if not isinstance(result, dict) or result.get("error"):
         error = result.get("error") if isinstance(result, dict) else "no_result"
         debug.log(f"[FANSIGO] Quantity {action} failed: {error}")
-        return False
+        return None
     if action == "read":
-        return result.get("qty")
+        qty = result.get("qty")
+        if not isinstance(qty, int) or isinstance(qty, bool):
+            debug.log("[FANSIGO] Quantity not readable on the page")
+            return None
+        return qty
     await asyncio.sleep(CONST_FANSIGO_QTY_SETTLE)
     return await _fansigo_quantity_step(tab, section_index, "read", debug)
+
+
+async def _fansigo_reduce_quantity(tab, section_index, qty, target_count, debug):
+    """Click - until the shown quantity is not above target_count.
+
+    Each click must lower the quantity, so the loop always ends.
+
+    Returns:
+        int | None: the quantity left, or None when a click fails or changes nothing
+    """
+    while qty > target_count:
+        new_qty = await _fansigo_quantity_step(tab, section_index, "minus", debug)
+        if new_qty is None or new_qty >= qty:
+            debug.log(f"[FANSIGO] Cannot lower quantity {qty} to {target_count} "
+                      f"in section {section_index}")
+            return None
+        qty = new_qty
+    return qty
 
 
 async def nodriver_fansigo_assign_ticket_number(tab, config_dict, section_index=0) -> bool:
@@ -876,6 +939,8 @@ async def nodriver_fansigo_assign_ticket_number(tab, config_dict, section_index=
     One click adds a ticket type's unit, e.g. 2 for a pair ticket, so clicks
     are counted by the shown quantity, never by ticket_number. A click that
     goes past ticket_number is undone, so the bot never buys more than set.
+    When even one click is more than ticket_number, _state["qty_unit_too_large"]
+    is set so the main loop stops clicking on that page.
 
     Returns:
         bool: True when at least one ticket is selected and not more than set
@@ -885,10 +950,7 @@ async def nodriver_fansigo_assign_ticket_number(tab, config_dict, section_index=
 
     try:
         qty = await _fansigo_quantity_step(tab, section_index, "read", debug)
-        if qty is False:
-            return False
         if qty is None:
-            debug.log("[FANSIGO] Quantity not readable on the page")
             return False
 
         # Each click adds at least one ticket, so target_count clicks is the most needed
@@ -896,15 +958,23 @@ async def nodriver_fansigo_assign_ticket_number(tab, config_dict, section_index=
             if qty >= target_count:
                 break
             qty = await _fansigo_quantity_step(tab, section_index, "plus", debug)
-            if not isinstance(qty, int) or isinstance(qty, bool):
+            if qty is None:
                 return False
 
-        if qty > target_count:
-            debug.log(f"[FANSIGO] One click passes the set number ({qty} > {target_count}), "
-                      "undoing the last click")
-            qty = await _fansigo_quantity_step(tab, section_index, "minus", debug)
-            if not isinstance(qty, int) or isinstance(qty, bool):
+        overshot = qty > target_count
+        if overshot:
+            debug.log(f"[FANSIGO] Quantity passes the set number ({qty} > {target_count}), "
+                      "undoing clicks")
+            qty = await _fansigo_reduce_quantity(tab, section_index, qty, target_count, debug)
+            if qty is None:
                 return False
+
+        if qty < 1 and overshot:
+            debug.log(f"[FANSIGO] One click in section {section_index} adds more tickets than "
+                      f"ticket_number ({target_count}); not buying more than set. "
+                      "Set ticket_number to a multiple of this ticket type's unit")
+            _state["qty_unit_too_large"] = True
+            return False
 
         if qty < 1:
             debug.log(f"[FANSIGO] Cannot select {target_count} ticket(s) in section {section_index}")
@@ -1055,7 +1125,7 @@ async def _fansigo_return_to_configured_page(tab, config_dict, debug):
 
 
 def fansigo_order_key(url: str) -> str:
-    """Order id from an order result or checkout URL (e.g. fg_261123_101602_0007).
+    """Order id from an order result or checkout URL (e.g. fg_000000_000000_0000).
 
     Both pages of one order carry the same id, so it identifies the order across
     the My Tickets pages in between. Falls back to the URL without its query.
@@ -1106,9 +1176,11 @@ async def nodriver_fansigo_main(tab, url, config_dict):
             "is_cookie_injected": False,
             "is_signin_submitted": False,
             "is_lang_checked": False,
+            "lang_check_attempts": 0,
             "notified_order": None,
             "last_page_type": None,
             "qty_set_url": None,
+            "qty_blocked": None,
         })
 
     # Get page type
@@ -1155,12 +1227,10 @@ async def nodriver_fansigo_main(tab, url, config_dict):
             debug.log("[FANSIGO] Cookie injected on non-login page, reloading")
             await tab.reload()
 
-    # Switch an unsupported site language (once per run)
-    if not _state.get("is_lang_checked"):
-        _state["is_lang_checked"] = True
-        if await nodriver_fansigo_set_lang(tab, config_dict):
-            await tab.reload()
-            return tab
+    # Switch an unsupported site language (once per run, retried if the read fails)
+    if await _fansigo_check_lang_once(tab, config_dict, debug):
+        await tab.reload()
+        return tab
 
     # Handle checkout page - stop automation
     if page_type == "checkout" or page_type == "order_result":
@@ -1175,6 +1245,7 @@ async def nodriver_fansigo_main(tab, url, config_dict):
     # Handle event page - select show
     if page_type == "event":
         _state["qty_set_url"] = None
+        _state["qty_blocked"] = None
         if not await nodriver_fansigo_date_auto_select(tab, url, config_dict):
             await _fansigo_reload_event_page(tab, config_dict, debug)
         return tab
@@ -1187,13 +1258,24 @@ async def nodriver_fansigo_main(tab, url, config_dict):
             await nodriver_fansigo_click_checkout(tab, config_dict)
             return tab
 
+        # One click of the section's ticket type is more than ticket_number:
+        # stop clicking + and - on this page until the setting or page changes
+        qty_key = (url, config_dict.get("ticket_number", 1))
+        if _state.get("qty_blocked") == qty_key:
+            return tab
+
         # Select section (returns index, or -1 if failed)
         section_index = await nodriver_fansigo_area_auto_select(tab, url, config_dict)
 
         if section_index >= 0:
             # Set ticket quantity for the selected section
             await asyncio.sleep(0.3)
+            _state.pop("qty_unit_too_large", None)
             qty_set = await nodriver_fansigo_assign_ticket_number(tab, config_dict, section_index)
+            if _state.pop("qty_unit_too_large", None):
+                debug.log("[FANSIGO] Ticket unit is larger than ticket_number, "
+                          "stopped on this page")
+                _state["qty_blocked"] = qty_key
 
             if qty_set:
                 _state["qty_set_url"] = url
