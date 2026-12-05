@@ -330,7 +330,7 @@ function applyOrRestore(selector, property, englishValue) {
 function renderReadmePane() {
     const englishHtml = `
 <div class="alert alert-info" role="alert">
-  <p class="mb-0"><strong>Version</strong>: Tickets Hunter (2026.11.11) | <strong>Technical support</strong>: Claude Code AI-assisted development</p>
+  <p class="mb-0"><strong>Version</strong>: Tickets Hunter (2026.12.05) | <strong>Technical support</strong>: Claude Code AI-assisted development</p>
 </div>
 
 <div class="accordion mb-3" id="devStatusAccordion">
@@ -2222,6 +2222,8 @@ function initTheme() {
 
 function applyTheme(theme) {
     document.documentElement.setAttribute('data-bs-theme', theme);
+    document.querySelector('meta[name="color-scheme"]')
+        ?.setAttribute('content', theme);
     localStorage.setItem('theme', theme);
 }
 

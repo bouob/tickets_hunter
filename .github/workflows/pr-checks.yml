@@ -1,0 +1,30 @@
+name: PR Checks
+
+# Runs .github/scripts/pr_checks.py on every pull request: py_compile, emoji on
+# added lines, dependency direction, private files. Uses pull_request (not
+# pull_request_target) because it checks out and runs the PR's code, so it gets
+# a read-only token and no secrets. Never opens a ticketing site.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-checks:
+    # Pinned so a runner image change cannot break this job unannounced.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11.9"
+
+      - name: Run PR checks
+        run: python .github/scripts/pr_checks.py --base "origin/${{ github.base_ref }}"

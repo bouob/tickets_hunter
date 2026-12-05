@@ -1,7 +1,7 @@
 # 機制 05：區域選擇 (Stage 5)
 
 **文件說明**：詳細說明搶票系統的區域選擇機制、座位區域比對與自動選擇策略
-**最後更新**：2026-07-02
+**最後更新**：2026-12-05
 
 ---
 
@@ -374,7 +374,7 @@ elif auto_select_mode == "from bottom to top":
 | **KKTIX** | Price table | ❌ 無 | 批次擷取票種列，兩階段：價格表 + 票數輸入 | `nodriver_kktix_assign_ticket_number()` | 100% ✅ |
 | **iBon** | Button list | ✅ Closed | **DOMSnapshot 平坦化**策略 | `nodriver_ibon_area_auto_select()` | 100% ✅ |
 | **TicketPlus** | Expansion panel | ❌ 無 | 需先展開 area 面板 | `nodriver_ticketplus_unified_select()` | 100% ✅ |
-| **KHAM** | Table rows | ❌ 無 | Table mode + Seat map 雙模式 | `nodriver_kham_area_auto_select()` | 100% ✅ |
+| **KHAM** | Table rows | ❌ 無 | Table mode + Seat map 雙模式；點票區前以頁面 `buyC` 確認電腦配位（#458），重試改按「更新票數」不整頁重新整理（#457） | `nodriver_kham_area_auto_select()` | 100% ✅ |
 | **UDN** | Table rows | ❌ 無 | 複用 KHAM 邏輯 (`table.yd_ticketsTable`) | `nodriver_kham_area_auto_select()` | 100% ✅ |
 | **Cityline** | Radio list (`div.form-check`) | ❌ 無 | 乾淨比對文字（`.price-degree`+`.price-num`）+ **live-DOM 重查點擊**（抗重繪，見片段 8） | `nodriver_cityline_area_auto_select()` | 100% ✅ |
 
@@ -383,7 +383,7 @@ elif auto_select_mode == "from bottom to top":
 - TixCraft helper: `src/platforms/tixcraft.py` (`nodriver_get_tixcraft_target_area`)
 - KKTIX: `src/platforms/kktix.py` (`nodriver_kktix_travel_price_list`, `nodriver_kktix_assign_ticket_number`)
 - iBon: `src/platforms/ibon.py` (`nodriver_ibon_area_auto_select`)
-- KHAM / UDN: `src/platforms/kham.py`
+- KHAM / UDN: `src/platforms/kham.py`（電腦配位：`nodriver_kham_switch_to_auto_seat`；更新票數：`_kham_refresh_area_counts`，見 `docs/04-implementation/platform-examples/kham-reference.md` 特殊設計 5、6）
 - Cityline: `src/platforms/cityline.py` (`nodriver_cityline_area_auto_select`, `_cityline_area_match_text`, `_cityline_collect_available_areas`, `_cityline_click_area_radio`)
 
 ---

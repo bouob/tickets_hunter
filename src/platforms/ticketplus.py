@@ -43,6 +43,7 @@ __all__ = [
     "nodriver_ticketplus_check_next_button",
     "nodriver_ticketplus_order_exclusive_code",
     "nodriver_ticketplus_main",
+    "is_ticketplus_event_page",
 ]
 
 _state = {}
@@ -207,6 +208,15 @@ def _ticketplus_path_segment_count(url):
     which would inflate split('/') by one and break page-type routing.
     """
     return len(url.rstrip('/').split('/'))
+
+
+def is_ticketplus_event_page(url):
+    """True on an activity page (https://ticketplus.com.tw/activity/XXX).
+
+    Only a user opens this page after a purchase, so it is where the main
+    loop lifts its stop-after-purchase guard for the next event (#422).
+    """
+    return '/activity/' in url.lower() and _ticketplus_path_segment_count(url) == 5
 
 
 async def nodriver_ticketplus_detect_layout_style(tab, config_dict=None):
@@ -1223,7 +1233,9 @@ async def nodriver_ticketplus_click_next_button_unified(tab, config_dict):
     debug.log("Unified next button clicker started")
 
     try:
-        if await sleep_with_pause_check(tab, 0.6, config_dict):
+        # No fixed pre-click sleep: the loop below already waits out a button
+        # that is still disabled, so an enabled one is clicked at once.
+        if await check_and_handle_pause(config_dict):
             return False
 
         # The button is polled from here rather than from a timer inside the
@@ -2203,13 +2215,12 @@ async def nodriver_ticketplus_main(tab, url, config_dict, ocr, Captcha_Browser):
 
     # https://ticketplus.com.tw/activity/XXX
     if '/activity/' in url.lower():
-        is_event_page = False
-        if _ticketplus_path_segment_count(url)==5:
-            is_event_page = True
+        is_event_page = is_ticketplus_event_page(url)
 
         if is_event_page:
             _state["is_popup_confirm"] = False
             _state["order_page_visited"] = False
+            _state["purchase_completed"] = False  # next event after a purchase (#422)
 
             is_button_pressed = await nodriver_ticketplus_accept_realname_card(tab)
             debug.log(f"[TICKETPLUS] Realname Card: {is_button_pressed}")
