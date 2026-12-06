@@ -10,6 +10,7 @@ import json
 import random
 import re
 import time
+import urllib.parse
 
 from zendriver import cdp
 from zendriver.core.keys import SpecialKeys
@@ -128,10 +129,71 @@ HKTICKETING_DATE_SOLDOUT_KEYWORDS = [
     " Exhausted",
     "No Longer On Sale"
 ]
+# Type02 sellTicket submit button labels, taken from the site i18n dictionary
+# window["maizuo-international-hkt"] (zh_TW / zh_CN / en_US):
+#   mz_next_step            -> seatType 1 events (下一步)
+#   mz-detail-buyNow        -> no-seat events, e.g. standing / festival (立即購買)
+#   mz-detail-selectSeatBuy -> events allowing self seat selection
+# "Add to cart" (mz-detail-addCart) is intentionally excluded.
+CONST_HKTICKETING_TYPE02_SUBMIT_TEXTS = [
+    "下一步", "Next",
+    "立即購買", "立即购买", "Buy Now",
+    "購買自行選位", "购买自行选位", "Select Seats to Purchase",
+]
+
+# Type02 event page modal: besides button.defaultOkBtn, only click buttons whose
+# whole label (trimmed, lowercased) is one of these. Never leave/cancel/confirm,
+# since a waiting-room modal may offer those.
+CONST_HKTICKETING_TYPE02_MODAL_OK_TEXTS = [
+    "知悉並同意", "知悉并同意", "同意", "我知道了",
+    "agree", "i agree", "acknowledge and agree", "got it",
+]
+
 HKTICKETING_DATE_SOLDOUT_KEYWORDS_ZH = [
     "Exhausted",
     "No Longer On Sale"
 ]
+
+# Type02 waiting room route (mz-web p__waitingRoom). The page polls its own queue
+# status and replaces itself with selectTicket once qualified. Reloading it sends
+# /api/waitingRoom/quit and drops the queue position, so the bot stays idle there.
+CONST_HKTICKETING_TYPE02_WAITINGROOM_ROUTE = "#/waitingRoom"
+CONST_HKTICKETING_TYPE02_WAITINGROOM_PATH = "/waitingRoom"
+
+
+def get_hkticketing_type02_waitingroom_return_url(url):
+    """
+    Return the waiting room URL to resume after login, or "" when the login page
+    was not reached from the waiting room.
+
+    The site sends a logged-out waiting room visitor to
+    #/login/account?loginBefore=<double-encoded /waitingRoom?projectId=...>.
+    Only a /waitingRoom path is accepted, rebuilt on the current site, so the
+    parameter cannot redirect anywhere else.
+    """
+    if not url or "#" not in url:
+        return ""
+    base, _, fragment = url.partition("#")
+    query = fragment.partition("?")[2]
+    values = urllib.parse.parse_qs(query).get("loginBefore", [])
+    if not values:
+        return ""
+
+    path = values[0]
+    for _ in range(3):
+        decoded = urllib.parse.unquote(path)
+        if decoded == path:
+            break
+        path = decoded
+
+    is_waitingroom_path = (
+        path == CONST_HKTICKETING_TYPE02_WAITINGROOM_PATH
+        or path.startswith(CONST_HKTICKETING_TYPE02_WAITINGROOM_PATH + "?")
+    )
+    has_unsafe_char = any(ch in path for ch in ("#", "\\", " ", "\t", "\n")) or "//" in path
+    if not is_waitingroom_path or has_unsafe_char:
+        return ""
+    return f"{base}#{path}"
 
 async def nodriver_hkticketing_login(tab, account, password, config_dict=None):
     """
@@ -1361,26 +1423,24 @@ async def nodriver_hkticketing_type02_dismiss_modal(tab, config_dict=None):
     try:
         result = await tab.evaluate('''
             (function() {
-                // Try multiple selectors for modal button
-                var selectors = [
-                    'div.modalAndDrawerFooter > div > button',
-                    'div.modalAndDrawerFooter button',
-                    '.bui-modal button',
-                    '.modalAndDrawer___MMXN3 button'
-                ];
-
-                for (var i = 0; i < selectors.length; i++) {
-                    var btn = document.querySelector(selectors[i]);
-                    if (btn && btn.offsetParent !== null) {
-                        // Scroll button into view first (needed for English version)
-                        btn.scrollIntoView({ behavior: 'instant', block: 'center' });
-                        btn.click();
-                        return { success: true, selector: selectors[i] };
-                    }
+                const okTexts = %s;
+                const buttons = document.querySelectorAll(
+                    '.bui-modal button, div.modalAndDrawerFooter button, [class*="modalAndDrawer___"] button'
+                );
+                for (const btn of buttons) {
+                    if (btn.disabled || btn.offsetParent === null) continue;
+                    const text = (btn.innerText || '').trim();
+                    const isOk = btn.classList.contains('defaultOkBtn') ||
+                        okTexts.includes(text.toLowerCase());
+                    if (!isOk) continue;
+                    // Scroll button into view first (needed for English version)
+                    btn.scrollIntoView({ behavior: 'instant', block: 'center' });
+                    btn.click();
+                    return { success: true, selector: text };
                 }
-                return { success: false, error: 'no modal button found' };
+                return { success: false, error: 'no acknowledge button found' };
             })();
-        ''')
+        ''' % json.dumps(CONST_HKTICKETING_TYPE02_MODAL_OK_TEXTS, ensure_ascii=False))
 
         # Handle case where evaluate returns a list instead of dict
         if isinstance(result, list) and len(result) > 0:
@@ -1701,12 +1761,15 @@ async def nodriver_hkticketing_type02_area_auto_select(tab, config_dict, area_ke
                     var textEl = item.querySelector('span.ticketInfoContainer___dLjRV span');
                     var text = textEl ? textEl.innerText.trim() : '';
                     var isDisabled = item.className.includes('disableClass');
+                    // Checked price carries reminderStyle___*; clicking it again unchecks it
+                    var isChecked = item.className.includes('reminderStyle');
                     var signEl = item.querySelector('div.sign___gTvXe');
                     var status = signEl ? signEl.innerText.trim() : '';
                     results.push({
                         index: i,
                         text: text,
                         isDisabled: isDisabled,
+                        isChecked: isChecked,
                         status: status
                     });
                 }
@@ -1787,6 +1850,14 @@ async def nodriver_hkticketing_type02_area_auto_select(tab, config_dict, area_ke
             if not matched_blocks:
                 is_need_refresh = True
                 return is_need_refresh, is_area_assigned
+
+            # Price items toggle on click: keep an already-checked matching price
+            matched_ids = {id(element) for element in matched_blocks}
+            for element, row_text, idx in formated_list:
+                if areas_data[idx].get('isChecked') and id(element) in matched_ids:
+                    debug.log(f"[HKTICKETING TYPE02 AREA] Already checked, keeping: {row_text}")
+                    is_area_assigned = True
+                    return is_need_refresh, is_area_assigned
 
             # Select target
             target = util.get_target_item_from_matched_list(matched_blocks, auto_select_mode)
@@ -1911,24 +1982,37 @@ async def nodriver_hkticketing_type02_next_button_press(tab, config_dict=None):
     is_button_clicked = False
 
     try:
-        # Find button containing "下一步" text
-        button_clicked = await tab.evaluate('''
+        # Label varies by event type (下一步 / 立即購買 / 購買自行選位). Search the
+        # bottom bar buttons first, then every button; within each pass, labels
+        # are tried in CONST_HKTICKETING_TYPE02_SUBMIT_TEXTS order, not DOM order.
+        result = await tab.evaluate('''
             (function() {
-                var buttons = document.querySelectorAll('button');
-                for (var i = 0; i < buttons.length; i++) {
-                    var btn = buttons[i];
-                    if (btn.innerText.includes('下一步') || btn.innerText.includes('Next')) {
-                        btn.click();
-                        return true;
+                const submitTexts = %s;
+                const isUsable = (btn) => !btn.disabled && btn.offsetParent !== null;
+                const pick = (buttons, via) => {
+                    const usable = Array.from(buttons).filter(isUsable);
+                    for (const label of submitTexts) {
+                        const needle = label.toLowerCase();
+                        const btn = usable.find((b) => (b.innerText || '').trim().toLowerCase().includes(needle));
+                        if (btn) {
+                            const text = (btn.innerText || '').trim();
+                            btn.click();
+                            return { clicked: true, text: text, via: via };
+                        }
                     }
-                }
-                return false;
+                    return null;
+                };
+                return pick(document.querySelectorAll(
+                    '[class*="btnWrapper___"] button, [class*="confirmWrap___"] button'
+                ), 'bar') || pick(document.querySelectorAll('button'), 'text') || { clicked: false };
             })();
-        ''')
+        ''' % json.dumps(CONST_HKTICKETING_TYPE02_SUBMIT_TEXTS, ensure_ascii=False))
 
-        if button_clicked:
+        if isinstance(result, dict) and result.get('clicked'):
             is_button_clicked = True
-            debug.log("[HKTICKETING TYPE02] Next button clicked")
+            debug.log(f"[HKTICKETING TYPE02] Submit button clicked: {result.get('text')} via {result.get('via')}")
+        else:
+            debug.log("[HKTICKETING TYPE02] Submit button not found or disabled")
 
     except Exception as exc:
         debug.log(f"[HKTICKETING TYPE02] Next button error: {exc}")
@@ -2472,6 +2556,34 @@ async def nodriver_hkticketing_travel_iframe(tab, config_dict):
 
     return is_redirected
 
+async def _hkticketing_type02_return_to_waitingroom(tab, return_url, debug):
+    """After login, go back to the waiting room unless the site already did.
+
+    Opening the waiting room again while already in it reloads the page, which
+    sends /api/waitingRoom/quit and drops the queue position. So navigate only
+    when the current location is known and is not the waiting room.
+    """
+    try:
+        current_url = str(await asyncio.wait_for(
+            asyncio.shield(tab.evaluate('window.location.href')), 5))
+    except Exception:
+        # zendriver's cached target URL, no CDP round trip
+        current_url = str(getattr(tab, "url", "") or "")
+    if CONST_HKTICKETING_TYPE02_WAITINGROOM_ROUTE in current_url:
+        debug.log("[HKTICKETING TYPE02] Site already returned to the waiting room")
+        return False
+    if not current_url:
+        debug.log("[HKTICKETING TYPE02] Location unknown after login, not navigating")
+        return False
+    try:
+        await tab.get(return_url)
+    except Exception as exc:
+        debug.log(f"[HKTICKETING TYPE02] Return to the waiting room failed: {exc}")
+        return False
+    debug.log("[HKTICKETING TYPE02] Returning to the waiting room after login")
+    return True
+
+
 async def nodriver_hkticketing_main(tab, url, config_dict):
     """
     HKTicketing platform main flow control function
@@ -2486,6 +2598,16 @@ async def nodriver_hkticketing_main(tab, url, config_dict):
         })
 
     debug = util.create_debug_logger(config_dict)
+
+    # Type02 waiting room: the site polls the queue and redirects to selectTicket
+    # by itself. Any reload or navigation sends /api/waitingRoom/quit and loses
+    # the queue position, so return before the redirect / refresh / iframe
+    # handlers below get a chance to touch the page.
+    if 'hkt.hkticketing.com' in url and CONST_HKTICKETING_TYPE02_WAITINGROOM_ROUTE in url:
+        if _state.get("waitingroom_url") != url:
+            _state["waitingroom_url"] = url
+            debug.log("[HKTICKETING TYPE02] Waiting room detected, staying idle until the site redirects")
+        return tab
 
     # Handle URL redirect (queue pages, error pages)
     is_redirected = await nodriver_hkticketing_url_redirect(tab, url, config_dict)
@@ -2532,11 +2654,21 @@ async def nodriver_hkticketing_main(tab, url, config_dict):
     if is_type02_login_page:
         debug.log("[HKTICKETING] Type 02 Login page detected")
 
+        # Read before login: the login page URL carries loginBefore
+        waitingroom_return_url = get_hkticketing_type02_waitingroom_return_url(url)
+
         # Semi-automatic login: auto-fill account/password, wait for user to complete captcha
         login_success = await nodriver_hkticketing_type02_login(tab, config_dict)
         if login_success:
-            # Redirect to homepage after successful login
             await asyncio.sleep(0.5)
+
+            # Session dropped while queuing: go back to the waiting room instead of
+            # the homepage, which would re-join the queue from the event page
+            if waitingroom_return_url:
+                await _hkticketing_type02_return_to_waitingroom(tab, waitingroom_return_url, debug)
+                return tab
+
+            # Redirect to homepage after successful login
             homepage = config_dict.get("homepage", "").strip()
             if homepage and 'hkt.hkticketing.com' in homepage:
                 await tab.get(homepage)

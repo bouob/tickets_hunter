@@ -1,25 +1,37 @@
 **文件說明**：標準化的測試執行指南，涵蓋快速測試流程、測試輸出檢查、驗證重點與除錯方法。
 
-**最後更新**：2026-09-16
+**最後更新**：2026-12-05
 
 ---
 
 # 測試執行指南
 
+## 外部貢獻者：PR 前必跑
+
+公開庫不含 `tests/`、`pyproject.toml`、`requirements-dev.txt`，下方 1～3 層的 pytest 套件由維護者另行維護。
+外部貢獻以這兩步為準：
+
+```bash
+python .github/scripts/pr_checks.py    # 語法、新增行 emoji、依賴方向、私人檔案；CI（PR Checks）跑同一支
+```
+
+再依下方「快速參考」實機跑一次（第 4、5 層），並把結果寫進 PR 的「驗證證據」。
+
 ## 測試層級
 
 平台自動化邏輯（`src/platforms/*`）繫結即時瀏覽器狀態，無法單元測試。
-以下定義哪些可以測試、如何測試：
+以下定義哪些可以測試、如何測試（1～3 層僅維護者環境可執行）：
 
 | 層級 | 範圍 | 執行方式 |
 |------|------|---------|
-| 1 - 單元測試 | `util.py` 純函式（無 I/O、無 mock） | `pytest tests/unit/` |
-| 2 - 整合測試 | 平台 DOM 選擇器（以 HTML fixture 驗證） | `pytest tests/integration/` |
-| 3 - 平台邏輯 | 平台純函式邏輯（票數計算、佇列判斷等） | `pytest tests/platform_logic/` |
+| 0 - PR 檢查 | 語法、emoji、依賴方向、私人檔案 | `python .github/scripts/pr_checks.py` |
+| 1 - 單元測試 | `util.py` 純函式（無 I/O、無 mock） | 維護者：`pytest tests/unit/` |
+| 2 - 整合測試 | 平台 DOM 選擇器（以 HTML fixture 驗證） | 維護者：`pytest tests/integration/` |
+| 3 - 平台邏輯 | 平台純函式邏輯（票數計算、佇列判斷等） | 維護者：`pytest tests/platform_logic/` |
 | 4 - 煙霧測試 | 程式啟動 + 瀏覽器開啟 | 見下方「快速參考」 |
 | 5 - 手動驗證 | 平台流程、CAPTCHA、結帳 | 人工執行 |
 
-### 目錄結構
+### 目錄結構（維護者測試套件）
 
 ```
 tests/

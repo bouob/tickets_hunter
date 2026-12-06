@@ -12,6 +12,7 @@ from zendriver import cdp
 
 import util
 from nodriver_common import check_and_handle_pause, play_sound_while_ordering, sleep_with_pause_check
+from nodriver_common import send_discord_notification, send_telegram_notification
 from nodriver_common import CONST_FROM_TOP_TO_BOTTOM
 
 # =============================================================================
@@ -27,10 +28,13 @@ __all__ = [
     "get_fansigo_page_type",
     "fansigo_normalize_cookie_value",
     "nodriver_fansigo_inject_cookie",
+    "nodriver_fansigo_set_lang",
     "nodriver_fansigo_signin",
     "nodriver_fansigo_get_shows",
     "nodriver_fansigo_click_show",
     "fansigo_match_by_keyword",
+    "fansigo_filter_excluded_shows",
+    "fansigo_order_key",
     "nodriver_fansigo_date_auto_select",
     "nodriver_fansigo_get_sections",
     "nodriver_fansigo_area_auto_select",
@@ -55,6 +59,16 @@ FANSIGO_URL_PATTERNS = {
 
 FANSIGO_COGNITO_DOMAIN = "fansidev.auth.ap-southeast-1.amazoncognito.com"
 
+FANSIGO_BASE_URL = "https://go.fansi.me/"
+
+# The site language is the fansi:lang cookie (zh, en, ja, ...). Only Chinese and
+# English page texts are matched, so any other saved language is switched to zh.
+CONST_FANSIGO_LANG_COOKIE = "fansi:lang"
+CONST_FANSIGO_SUPPORTED_LANGS = ("zh", "en")
+CONST_FANSIGO_DEFAULT_LANG = "zh"
+# Main loop ticks that may retry a failed language cookie read
+CONST_FANSIGO_LANG_CHECK_MAX_ATTEMPTS = 3
+
 # Page texts in Chinese and English. A new profile that opens a show page
 # directly gets English saved in the fansi:lang cookie. Compared in lower case.
 CONST_FANSIGO_SECTION_HEADINGS = ("選擇票券種類", "Select Tickets")
@@ -62,12 +76,21 @@ CONST_FANSIGO_SHOW_LIST_HEADINGS = ("請選擇活動場次進行購買", "Select
 CONST_FANSIGO_COUNTDOWN_TEXTS = ("開賣倒數", "after the countdown")
 CONST_FANSIGO_COMING_SOON_TEXTS = ("尚未開賣", "Coming Soon")
 CONST_FANSIGO_SOLD_OUT_TEXTS = ("已售完", "你已太晚", "Sold out", "late to the party")
+# Section text when the account has not filled the event's required information
+# (EN logged in "Not eligible yet", ZH "請先點擊上方“立即填寫”", seen 2026-11-23).
+# The page offers 立即填寫 / Fill out now; reloading cannot change it.
+CONST_FANSIGO_NOT_ELIGIBLE_TEXTS = ("not eligible yet", "請先點擊上方")
+CONST_FANSIGO_NOT_ELIGIBLE_REMINDER = (
+    "[FANSI GO] 此活動需先填寫必填資料才能購票：請在場次頁按「立即填寫」(Fill out now) 完成填寫，"
+    "完成後程式會自動繼續。")
 CONST_FANSIGO_OTHER_LOGIN_TEXTS = ("其他方式", "another login method")
 CONST_FANSIGO_CHECKOUT_TEXTS = (
     "checkout", "submit", "buy", "next", "continue", "get ticket",
     "取得訂單", "結帳", "購買", "下一步",
 )
 CONST_FANSIGO_MIN_REDIRECT_INTERVAL = 3
+# Wait for React to render the new quantity after a - or + click
+CONST_FANSIGO_QTY_SETTLE = 0.3
 
 
 def _fansigo_lower_json(texts) -> str:
@@ -95,11 +118,14 @@ def _fansigo_show_page_state_js() -> str:
             return {
                 hasHeading: hasAny(%s),
                 hasCountdown: hasAny(%s),
-                sectionCount: document.querySelectorAll('li.list-none').length
+                sectionCount: document.querySelectorAll('li.list-none').length,
+                notEligible: [...document.querySelectorAll('li.list-none')].some(
+                    li => %s.some(text => (li.innerText || '').toLowerCase().includes(text)))
             };
         })()
     ''' % (_fansigo_lower_json(CONST_FANSIGO_SECTION_HEADINGS),
-           _fansigo_lower_json(CONST_FANSIGO_COUNTDOWN_TEXTS))
+           _fansigo_lower_json(CONST_FANSIGO_COUNTDOWN_TEXTS),
+           _fansigo_lower_json(CONST_FANSIGO_NOT_ELIGIBLE_TEXTS))
 
 
 def _fansigo_sections_js() -> str:
@@ -302,6 +328,69 @@ async def nodriver_fansigo_inject_cookie(tab, config_dict):
     except Exception as e:
         debug.log(f"[FANSIGO] Cookie injection failed: {e}")
         return False
+
+
+async def nodriver_fansigo_set_lang(tab, config_dict) -> bool:
+    """Stage 1: switch an unsupported site language to Chinese.
+
+    Without this, a Japanese or Thai page matches none of the page texts, so
+    no show or section is found and nothing reloads, with no error.
+
+    Returns:
+        bool: True when the cookie was changed and the page needs a reload
+    """
+    return await _fansigo_check_lang(tab, config_dict) is True
+
+
+async def _fansigo_check_lang(tab, config_dict):
+    """Read the language cookie and switch an unsupported value to Chinese.
+
+    Returns:
+        bool | None: True when switched, False when no change is needed,
+        None when the cookie could not be read or written
+    """
+    debug = util.create_debug_logger(config_dict)
+    try:
+        cookies = await tab.send(cdp.network.get_cookies(urls=[FANSIGO_BASE_URL]))
+        current = next(
+            (c.value for c in cookies if c.name == CONST_FANSIGO_LANG_COOKIE), "")
+        if not current or current in CONST_FANSIGO_SUPPORTED_LANGS:
+            return False
+
+        await tab.send(cdp.network.set_cookie(
+            name=CONST_FANSIGO_LANG_COOKIE,
+            value=CONST_FANSIGO_DEFAULT_LANG,
+            url=FANSIGO_BASE_URL,
+            path="/",
+        ))
+        debug.log(f"[FANSIGO] Site language '{current}' is not supported, switched to "
+                  f"'{CONST_FANSIGO_DEFAULT_LANG}'")
+        return True
+    except Exception as exc:
+        debug.log(f"[FANSIGO] Error checking site language: {exc}")
+        return None
+
+
+async def _fansigo_check_lang_once(tab, config_dict, debug) -> bool:
+    """Check the site language until one check succeeds, with a bounded retry.
+
+    Returns:
+        bool: True when the cookie was changed and the page needs a reload
+    """
+    if _state.get("is_lang_checked"):
+        return False
+    attempts = _state.get("lang_check_attempts", 0)
+    if attempts >= CONST_FANSIGO_LANG_CHECK_MAX_ATTEMPTS:
+        return False
+
+    _state["lang_check_attempts"] = attempts + 1
+    result = await _fansigo_check_lang(tab, config_dict)
+    if result is None:
+        if attempts + 1 >= CONST_FANSIGO_LANG_CHECK_MAX_ATTEMPTS:
+            debug.log(f"[FANSIGO] Site language check failed {attempts + 1} times, giving up")
+        return False
+    _state["is_lang_checked"] = True
+    return result
 
 
 async def nodriver_fansigo_signin(tab, url, config_dict):
@@ -527,6 +616,22 @@ def fansigo_match_by_keyword(items: list, keyword_string: str, text_key: str = "
 
     return None
 
+def fansigo_filter_excluded_shows(shows, config_dict, debug) -> list:
+    """Stage 4: drop shows whose text matches the exclude keywords."""
+    if not config_dict.get("keyword_exclude", ""):
+        return shows
+
+    kept = []
+    for show in shows:
+        # util treats empty text as a match, so a show without text is kept
+        show_text = (show.get("text") or "").strip()
+        if show_text and util.reset_row_text_if_match_keyword_exclude(config_dict, show_text):
+            debug.log(f"[FANSIGO] Show excluded by keyword_exclude: {show['name']}")
+        else:
+            kept.append(show)
+    return kept
+
+
 async def nodriver_fansigo_date_auto_select(tab, url, config_dict) -> bool:
     """Auto select show/date on event page
 
@@ -551,6 +656,7 @@ async def nodriver_fansigo_date_auto_select(tab, url, config_dict) -> bool:
 
     # Get all shows
     shows = await nodriver_fansigo_get_shows(tab, config_dict)
+    shows = fansigo_filter_excluded_shows(shows, config_dict, debug)
 
     if len(shows) == 0:
         debug.log("[FANSIGO] No shows found on event page")
@@ -765,53 +871,116 @@ async def nodriver_fansigo_area_auto_select(tab, url, config_dict) -> int:
 
     return -1
 
-async def nodriver_fansigo_assign_ticket_number(tab, config_dict, section_index=0) -> bool:
-    """Set ticket quantity on show page using tab.evaluate()
+def _fansigo_quantity_js(section_index, action="read") -> str:
+    """Script that optionally clicks - or + of a section, then reads its quantity.
 
-    Args:
-        tab: NoDriver tab
-        config_dict: Configuration dictionary
-        section_index: Target section index from area_auto_select
+    The quantity sits between the two icon buttons inside .quantity-selector
+    (real page 2026-11-23). The value read right after a click is the old one;
+    React renders the new value afterwards, so read again after a short wait.
+    """
+    return '''
+        (() => {
+            const section = document.querySelectorAll('li.list-none')[%d];
+            if (!section) return {error: 'section_not_found'};
+            const btns = section.querySelectorAll('button');
+            if (btns.length < 2) return {error: 'button_not_found'};
+            const action = %s;
+            if (action === 'plus') btns[1].click();
+            if (action === 'minus') btns[0].click();
+            const qty = parseInt((btns[1].parentElement.innerText || '').trim(), 10);
+            return {qty: Number.isNaN(qty) ? null : qty};
+        })()
+    ''' % (int(section_index), json.dumps(action))
+
+
+async def _fansigo_quantity_step(tab, section_index, action, debug):
+    """Run one quantity action and return the rendered quantity.
 
     Returns:
-        bool: True if quantity set successfully
+        int | None: the shown quantity, or None when the script failed or the
+        quantity is unreadable
+    """
+    result = await tab.evaluate(_fansigo_quantity_js(section_index, action))
+    if not isinstance(result, dict) or result.get("error"):
+        error = result.get("error") if isinstance(result, dict) else "no_result"
+        debug.log(f"[FANSIGO] Quantity {action} failed: {error}")
+        return None
+    if action == "read":
+        qty = result.get("qty")
+        if not isinstance(qty, int) or isinstance(qty, bool):
+            debug.log("[FANSIGO] Quantity not readable on the page")
+            return None
+        return qty
+    await asyncio.sleep(CONST_FANSIGO_QTY_SETTLE)
+    return await _fansigo_quantity_step(tab, section_index, "read", debug)
+
+
+async def _fansigo_reduce_quantity(tab, section_index, qty, target_count, debug):
+    """Click - until the shown quantity is not above target_count.
+
+    Each click must lower the quantity, so the loop always ends.
+
+    Returns:
+        int | None: the quantity left, or None when a click fails or changes nothing
+    """
+    while qty > target_count:
+        new_qty = await _fansigo_quantity_step(tab, section_index, "minus", debug)
+        if new_qty is None or new_qty >= qty:
+            debug.log(f"[FANSIGO] Cannot lower quantity {qty} to {target_count} "
+                      f"in section {section_index}")
+            return None
+        qty = new_qty
+    return qty
+
+
+async def nodriver_fansigo_assign_ticket_number(tab, config_dict, section_index=0) -> bool:
+    """Stage 6: click + until the shown quantity reaches ticket_number.
+
+    One click adds a ticket type's unit, e.g. 2 for a pair ticket, so clicks
+    are counted by the shown quantity, never by ticket_number. A click that
+    goes past ticket_number is undone, so the bot never buys more than set.
+    When even one click is more than ticket_number, _state["qty_unit_too_large"]
+    is set so the main loop stops clicking on that page.
+
+    Returns:
+        bool: True when at least one ticket is selected and not more than set
     """
     debug = util.create_debug_logger(config_dict)
-    target_count = config_dict.get("ticket_number", 1)
-
-    if target_count < 1:
-        target_count = 1
+    target_count = max(1, config_dict.get("ticket_number", 1))
 
     try:
-        # Click + button one at a time with delay for React state updates
-        # React 18 batches synchronous state updates, so clicking N times
-        # in a single JS execution only registers as 1 click.
-        js_click_once = '''
-        (function() {
-            var sections = document.querySelectorAll('li.list-none');
-            var target = sections[%d];
-            if (!target) return {success: false, error: 'section_not_found'};
-            var btns = target.querySelectorAll('button');
-            if (btns.length >= 2) {
-                btns[1].click();
-                return {success: true};
-            }
-            return {success: false, error: 'button_not_found'};
-        })()
-        ''' % section_index
+        qty = await _fansigo_quantity_step(tab, section_index, "read", debug)
+        if qty is None:
+            return False
 
-        for i in range(target_count):
-            result = await tab.evaluate(js_click_once)
-            result = util.parse_nodriver_result(result)
-            if not (isinstance(result, dict) and result.get('success')):
-                error_msg = result.get('error', 'unknown') if isinstance(result, dict) else 'no_result'
-                debug.log(f"[FANSIGO] Failed to click + button: {error_msg}")
+        # Each click adds at least one ticket, so target_count clicks is the most needed
+        for _ in range(target_count):
+            if qty >= target_count:
+                break
+            qty = await _fansigo_quantity_step(tab, section_index, "plus", debug)
+            if qty is None:
                 return False
-            if i < target_count - 1:
-                await asyncio.sleep(0.2)
 
-        debug.log(f"[FANSIGO] Set ticket quantity to {target_count} for section {section_index}")
+        overshot = qty > target_count
+        if overshot:
+            debug.log(f"[FANSIGO] Quantity passes the set number ({qty} > {target_count}), "
+                      "undoing clicks")
+            qty = await _fansigo_reduce_quantity(tab, section_index, qty, target_count, debug)
+            if qty is None:
+                return False
 
+        if qty < 1 and overshot:
+            debug.log(f"[FANSIGO] One click in section {section_index} adds more tickets than "
+                      f"ticket_number ({target_count}); not buying more than set. "
+                      "Set ticket_number to a multiple of this ticket type's unit")
+            _state["qty_unit_too_large"] = True
+            return False
+
+        if qty < 1:
+            debug.log(f"[FANSIGO] Cannot select {target_count} ticket(s) in section {section_index}")
+            return False
+
+        debug.log(f"[FANSIGO] Ticket quantity {qty} (set {target_count}) for section {section_index}")
         return True
 
     except Exception as e:
@@ -863,6 +1032,15 @@ async def _fansigo_can_reload_show_page(tab, debug) -> bool:
     if not isinstance(page_state, dict):
         return False
 
+    if page_state.get("notEligible"):
+        if not _state.get("not_eligible_logged"):
+            # User-facing reminder (shown without verbose): only the user can fill it in
+            print(CONST_FANSIGO_NOT_ELIGIBLE_REMINDER)
+            debug.log("[FANSIGO] Sections read 'Not eligible yet', not reloading until filled")
+        _state["not_eligible_logged"] = True
+        return False
+    _state["not_eligible_logged"] = False
+
     has_countdown = bool(page_state.get("hasCountdown"))
     if has_countdown and not _state.get("countdown_logged"):
         debug.log("[FANSIGO] Sale countdown shown, waiting for the page to update by itself")
@@ -871,26 +1049,52 @@ async def _fansigo_can_reload_show_page(tab, debug) -> bool:
     return bool(page_state.get("hasHeading")) and page_state.get("sectionCount", 0) > 0 and not has_countdown
 
 
-async def _fansigo_reload_show_page(tab, config_dict, debug):
-    """Stage 3: wait and reload a show page that has no section to select."""
-    if not config_dict.get("tixcraft", {}).get("auto_reload_coming_soon_page", False):
-        return
+def _fansigo_reload_enabled(config_dict) -> bool:
+    return bool(config_dict.get("tixcraft", {}).get("auto_reload_coming_soon_page", False))
 
+
+async def _fansigo_wait_and_reload(tab, config_dict, debug, page_label):
+    """Stage 3: wait the reload interval, then reload the page."""
     interval = util.get_reload_interval(config_dict)
     if not isinstance(interval, (int, float)) or interval <= 0:
         return
 
-    if not await _fansigo_can_reload_show_page(tab, debug):
-        return
-
-    debug.log(f"[FANSIGO] No section to select, waiting {interval}s before reload...")
+    debug.log(f"[FANSIGO] Nothing to select on the {page_label} page, "
+              f"waiting {interval}s before reload...")
     if await sleep_with_pause_check(tab, interval, config_dict):
         return
 
     try:
         await tab.reload()
     except Exception as exc:
-        debug.log(f"[FANSIGO] Error reloading show page: {exc}")
+        debug.log(f"[FANSIGO] Error reloading {page_label} page: {exc}")
+
+
+async def _fansigo_reload_show_page(tab, config_dict, debug):
+    """Stage 3: wait and reload a show page that has no section to select."""
+    if not _fansigo_reload_enabled(config_dict):
+        return
+    if not await _fansigo_can_reload_show_page(tab, debug):
+        return
+    await _fansigo_wait_and_reload(tab, config_dict, debug, "show")
+
+
+async def _fansigo_reload_event_page(tab, config_dict, debug):
+    """Stage 3: wait and reload an event page that has no show to select.
+
+    Only a rendered page (session list heading shown) is reloaded, so a page
+    that is still loading is left alone.
+    """
+    if not _fansigo_reload_enabled(config_dict):
+        return
+    try:
+        rendered = await tab.evaluate(_fansigo_text_check_js(CONST_FANSIGO_SHOW_LIST_HEADINGS))
+    except Exception as exc:
+        debug.log(f"[FANSIGO] Error reading event page state: {exc}")
+        return
+    if rendered is not True:
+        return
+    await _fansigo_wait_and_reload(tab, config_dict, debug, "event")
 
 
 async def _fansigo_return_to_configured_page(tab, config_dict, debug):
@@ -920,6 +1124,35 @@ async def _fansigo_return_to_configured_page(tab, config_dict, debug):
         debug.log(f"[FANSIGO] Error returning to configured page: {exc}")
 
 
+def fansigo_order_key(url: str) -> str:
+    """Order id from an order result or checkout URL (e.g. fg_000000_000000_0000).
+
+    Both pages of one order carry the same id, so it identifies the order across
+    the My Tickets pages in between. Falls back to the URL without its query.
+    """
+    match = re.search(r"/tickets/payment/(?:orderresult|checkout)/([^/?#]+)", url or "")
+    if match:
+        return match.group(1).lower()
+    return (url or "").split("?")[0]
+
+
+def _fansigo_notify_order(config_dict, debug, order_key):
+    """Stage 10: order sound and Discord/Telegram notifications, once per order.
+
+    Get Ticket opens the order result page ("Order reserved"): the tickets are
+    held until the payment deadline shown under My Tickets > UNPAID (3 hours on
+    2026-11-23), so this is the moment to call the user to pay.
+    """
+    if _state.get("notified_order") == order_key:
+        return
+    _state["notified_order"] = order_key
+    debug.log(f"[FANSIGO] Order reserved ({order_key}), automation stopped - pay before the deadline")
+    if config_dict.get("advanced", {}).get("play_sound", {}).get("order", True):
+        play_sound_while_ordering(config_dict)
+    send_discord_notification(config_dict, "order", "FANSI GO")
+    send_telegram_notification(config_dict, "order", "FANSI GO")
+
+
 async def nodriver_fansigo_main(tab, url, config_dict):
     """Main control function for FANSI GO platform
 
@@ -942,9 +1175,12 @@ async def nodriver_fansigo_main(tab, url, config_dict):
         _state.update({
             "is_cookie_injected": False,
             "is_signin_submitted": False,
-            "played_sound_ticket": False,
+            "is_lang_checked": False,
+            "lang_check_attempts": 0,
+            "notified_order": None,
             "last_page_type": None,
             "qty_set_url": None,
+            "qty_blocked": None,
         })
 
     # Get page type
@@ -991,14 +1227,14 @@ async def nodriver_fansigo_main(tab, url, config_dict):
             debug.log("[FANSIGO] Cookie injected on non-login page, reloading")
             await tab.reload()
 
+    # Switch an unsupported site language (once per run, retried if the read fails)
+    if await _fansigo_check_lang_once(tab, config_dict, debug):
+        await tab.reload()
+        return tab
+
     # Handle checkout page - stop automation
     if page_type == "checkout" or page_type == "order_result":
-        if not _state["played_sound_ticket"]:
-            debug.log("[FANSIGO] Checkout page reached, automation stopped")
-            play_mp3 = config_dict.get("advanced", {}).get("play_ticket_sound", True)
-            if play_mp3:
-                play_sound_while_ordering(config_dict)
-            _state["played_sound_ticket"] = True
+        _fansigo_notify_order(config_dict, debug, fansigo_order_key(url))
         return tab
 
     # Handle homepage - return to the configured page
@@ -1009,7 +1245,9 @@ async def nodriver_fansigo_main(tab, url, config_dict):
     # Handle event page - select show
     if page_type == "event":
         _state["qty_set_url"] = None
-        await nodriver_fansigo_date_auto_select(tab, url, config_dict)
+        _state["qty_blocked"] = None
+        if not await nodriver_fansigo_date_auto_select(tab, url, config_dict):
+            await _fansigo_reload_event_page(tab, config_dict, debug)
         return tab
 
     # Handle show page - select section, set quantity, checkout
@@ -1020,16 +1258,29 @@ async def nodriver_fansigo_main(tab, url, config_dict):
             await nodriver_fansigo_click_checkout(tab, config_dict)
             return tab
 
+        # One click of the section's ticket type is more than ticket_number:
+        # stop clicking + and - on this page until the setting or page changes
+        qty_key = (url, config_dict.get("ticket_number", 1))
+        if _state.get("qty_blocked") == qty_key:
+            return tab
+
         # Select section (returns index, or -1 if failed)
         section_index = await nodriver_fansigo_area_auto_select(tab, url, config_dict)
 
         if section_index >= 0:
             # Set ticket quantity for the selected section
             await asyncio.sleep(0.3)
+            _state.pop("qty_unit_too_large", None)
             qty_set = await nodriver_fansigo_assign_ticket_number(tab, config_dict, section_index)
+            if _state.pop("qty_unit_too_large", None):
+                debug.log("[FANSIGO] Ticket unit is larger than ticket_number, "
+                          "stopped on this page")
+                _state["qty_blocked"] = qty_key
 
             if qty_set:
                 _state["qty_set_url"] = url
+                if config_dict.get("advanced", {}).get("play_sound", {}).get("ticket", True):
+                    play_sound_while_ordering(config_dict)
                 # Click checkout
                 await asyncio.sleep(0.3)
                 await nodriver_fansigo_click_checkout(tab, config_dict)

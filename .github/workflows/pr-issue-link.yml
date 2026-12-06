@@ -1,14 +1,15 @@
 name: PR Issue Link Check
 
 # 強制「先開 Issue 再開 PR」：PR 內容必須連結對應 Issue。
-# 使用 pull_request_target 是為了讓 fork 來的 PR 也能留言（GITHUB_TOKEN 才有寫入權限）。
-# 全程不 checkout PR 的程式碼，也不執行 PR 內容，僅讀取 PR body。
+# 使用 pull_request（唯讀 token）：GitHub 預設限制公開庫的 pull_request_target，
+# 而這個檢查只需要讀 PR body，不需要寫入權限。代價是不能留言提醒，
+# 改把說明寫進檢查的失敗訊息與 Summary。
+# 全程不 checkout PR 的程式碼，也不執行 PR 內容。
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
-permissions:
-  pull-requests: write
+permissions: {}
 
 jobs:
   check-issue-link:
@@ -27,10 +28,7 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
-            const MARKER = '<!-- pr-issue-link-check -->';
-            const { owner, repo } = context.repo;
             const pr = context.payload.pull_request;
-            const issue_number = pr.number;
 
             // 先移除 HTML 註解，避免範本裡的提示文字被誤判為有效連結
             const body = (pr.body || '').replace(/<!--[\s\S]*?-->/g, '');
@@ -42,26 +40,13 @@ jobs:
               /\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?):?\s+([\w.-]+\/[\w.-]+)?#\d+/i.test(body) ||
               /github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+/i.test(body);
 
-            // 找出先前留下的提醒留言（用 marker 辨識，避免重複洗版）
-            const comments = await github.paginate(
-              github.rest.issues.listComments,
-              { owner, repo, issue_number, per_page: 100 }
-            );
-            const previous = comments.find(c => (c.body || '').includes(MARKER));
-
             if (hasIssueRef) {
-              if (previous) {
-                await github.rest.issues.deleteComment({
-                  owner, repo, comment_id: previous.id,
-                });
-              }
               core.info('PR 內容已連結 Issue，檢查通過。');
               return;
             }
 
-            const reminder = [
-              MARKER,
-              '### ⚠️ 這個 PR 還沒有連結 Issue',
+            const guide = [
+              '### 這個 PR 還沒有連結 Issue',
               '',
               '本專案採「**先開 Issue 再開 PR**」流程，PR 內容必須包含對應的 Issue 編號：',
               '',
@@ -79,11 +64,6 @@ jobs:
               '',
               '流程說明見 [CONTRIBUTING.md](https://github.com/bouob/tickets_hunter/blob/main/CONTRIBUTING.md#1-先開-issue必要步驟)。',
             ].join('\n');
+            await core.summary.addRaw(guide).write();
 
-            if (!previous) {
-              await github.rest.issues.createComment({
-                owner, repo, issue_number, body: reminder,
-              });
-            }
-
-            core.setFailed('PR 內容未連結任何 Issue：請寫 Closes #編號（或 Fixes／Resolves／Refs #編號），或貼上 Issue 網址。只寫 #編號 不算。');
+            core.setFailed('PR 內容未連結任何 Issue：請寫 Closes #編號（或 Fixes／Resolves／Refs #編號），或貼上 Issue 網址。只寫 #編號 不算。說明見本次檢查的 Summary。');

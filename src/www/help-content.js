@@ -208,6 +208,7 @@ const HELP_CONTENT = {
           <tr><td>KKTIX</td><td>會員序號（member_code）、粉絲驗證問題答案</td></tr>
           <tr><td>TicketPlus（遠大）</td><td>優惠序號（exclusive_code）。信用卡卡友驗證讀的是「信用卡卡號前綴(數字)」欄位，不要把卡號填在這裡</td></tr>
           <tr><td>TixCraft／Ticketmaster</td><td>驗證題的會員編號／序號類提示備援答案（例如 Weverse 預購 MY MEMBERSHIP）</td></tr>
+          <tr><td>寬宏</td><td>按「立即訂購」後的優先購彈窗，欄位寫會員碼、序號、代碼等時填入；寫信用卡卡號時改讀「信用卡卡號前綴(數字)」。帳號＋密碼兩欄式需手動輸入</td></tr>
         </tbody>
       </table>
       <p class="text-muted small mb-0">留空則不自動填入。TixCraft／Ticketmaster 僅在驗證題明確要求會員、序號或編號時才會自動送出此欄位作為備援，避免被無關題目浪費嘗試次數。</p>`,
@@ -445,6 +446,10 @@ const HELP_CONTENT = {
       {
         q: '為何不建議長期開啟？',
         a: '無圖形界面模式下，若遇到需要人工介入的情況（如圖形驗證碼、異常頁面），您無法即時發現和處理。建議先以正常模式確認運作正常後再考慮開啟。'
+      },
+      {
+        q: '開啟後有哪些風險？',
+        a: '網站比較容易辨識出這是自動化瀏覽器，例如螢幕尺寸固定為 800×600。搶票成功時，只有拓元家族、KKTIX、ibon、寬宏家族會另外用系統瀏覽器開啟訂單頁；其他平台成功後看不到頁面，只能靠音效與通知。系統瀏覽器沒有搶票瀏覽器的登入狀態，開啟的訂單頁可能需要重新登入。'
       }
     ],
     link: null
@@ -1118,6 +1123,7 @@ const HELP_CONTENT_EN_META = {
           <tr><td>KKTIX</td><td>Member code and fan-verification answers</td></tr>
           <tr><td>TicketPlus</td><td>Exclusive discount code. Cardholder verification reads the "Card number prefix (digits)" field instead, so do not enter card digits here</td></tr>
           <tr><td>TixCraft / Ticketmaster</td><td>Fallback answer when a verification prompt explicitly asks for a membership number or serial number</td></tr>
+          <tr><td>KHAM</td><td>Presale box shown after the order button when it asks for a member code, serial, or code; a box asking for card digits reads the "Card number prefix (digits)" field instead. Boxes asking for an account and a password need manual input</td></tr>
         </tbody>
       </table>
       <p class="text-muted small mb-0">If left empty, nothing is filled automatically. On TixCraft and Ticketmaster, this value is only submitted as a fallback when the prompt clearly asks for a membership number or serial to avoid wasting attempts on unrelated questions.</p>`,
@@ -1323,6 +1329,10 @@ const HELP_CONTENT_EN_META = {
       {
         q: 'Why is long-term use not recommended?',
         a: 'In headless mode, you cannot immediately notice or handle situations that need manual intervention, such as visual captchas or unexpected pages. It is better to confirm the workflow in normal mode first.'
+      },
+      {
+        q: 'What are the risks?',
+        a: 'Sites can identify an automated browser more easily, for example because the screen size is fixed at 800x600. After a successful purchase, only the tixcraft family, KKTIX, ibon and the KHAM family open the order page in your system browser; on other platforms you will not see the page and must rely on sounds and notifications. The system browser does not share the bot browser login, so the order page may ask you to sign in again.'
       }
     ],
   },

@@ -5,27 +5,147 @@
 import asyncio
 import json
 import random
+import re
+import time
 
 import util
 from nodriver_common import (
     CONST_FROM_TOP_TO_BOTTOM,
     CONST_MAXBOT_ANSWER_ONLINE_FILE,
+    play_sound_while_ordering,
+    send_discord_notification,
+    send_telegram_notification,
+    sleep_with_pause_check,
 )
 
 
 __all__ = [
     "nodriver_fami_login",
     "nodriver_fami_activity",
+    "fami_check_queue_status",
     "nodriver_fami_verify",
+    "fami_pick_ticket_row",
+    "fami_filter_excluded_rows",
+    "fami_filter_short_areas",
     "nodriver_fami_date_auto_select",
     "nodriver_fami_area_auto_select",
     "nodriver_fami_date_to_area",
+    "nodriver_fami_ticket_agree",
     "nodriver_fami_ticket_select",
     "nodriver_fami_home_auto_select",
     "nodriver_famiticket_main",
 ]
 
 _state = {}
+
+# Activity page dialogs (Bootstrap 4 modals, shown = "show" class):
+# - #queueModal: busy queue. The page calls ToGetWaiting() again by itself when
+#   its 10 s countdown ends; clicking buy restarts that countdown and closing
+#   the dialog cancels it, so the bot only waits.
+# - #verifyModal: buy question, shown when ToBuy answers STATUS 1. A wrong
+#   answer keeps it open and shows #alertModal with CONST_FAMI_WRONG_ANSWER_TEXT.
+# - #verifyPrefModal: offer verification. A wrong answer writes #prefResult.
+# The question inputs are always in the page, hidden, so presence means nothing.
+CONST_FAMI_QUESTION_FIELDS = {
+    "buy": {"modal": "#verifyModal", "input": "#verifyAnswer",
+            "button": "#btnVerifyAnswer", "error": "#alertText"},
+    "pref": {"modal": "#verifyPrefModal", "input": "#verifyPrefAnswer",
+             "button": "#btnVerifyPrefAnswer", "error": "#prefResult"},
+}
+CONST_FAMI_WRONG_ANSWER_TEXT = "答案不正確"
+CONST_FAMI_LOG_INTERVAL = 10
+CONST_FAMI_VERIFY_WAIT_MAX = 3.0
+CONST_FAMI_POLL_INTERVAL = 0.2
+# Sales is an SPA: after 確認選購 the URL stays /Sales/Home/Index/{guid} and
+# the page shows 票券資訊確認中 for ~1 s (live 2026-11-23) before the cart
+# (.purchase-detail) appears. Until then the ticket step is still on screen, so
+# the next loop must not submit again. Same URL + time guard as FunOne.
+CONST_FAMI_SUBMIT_COOLDOWN = 5.0
+# After 我要購票 the page needs a moment to show a dialog or go to /Sales/;
+# clicking again on every loop pass meanwhile restarts the site's flow.
+CONST_FAMI_BUY_CLICK_COOLDOWN = 2.0
+# Tries of one answer whose result could not be read before giving up on it
+CONST_FAMI_VERIFY_UNKNOWN_MAX = 3
+# Floor for the /Home -> homepage redirect, same 3 s as the other platforms
+CONST_FAMI_MIN_REDIRECT_INTERVAL = 3
+# User-facing (shown without verbose): only the user can fix the setting
+CONST_FAMI_SALES_HOMEPAGE_REMINDER = (
+    "[FamiTicket] 首頁網址填的是購票頁（/Sales/Home/Index/...），這個網址只在按「我要購票」後有效，"
+    "直接開會被導回首頁。請把首頁網址改成活動頁（/Home/Activity/Info/...）。")
+
+
+def _fami_activity_state_js() -> str:
+    """Script that reads which activity page dialog is shown."""
+    return '''
+        (() => {
+            const shown = (sel) => {
+                const el = document.querySelector(sel);
+                return !!el && el.classList.contains('show');
+            };
+            const text = (sel) => {
+                const el = document.querySelector(sel);
+                return el ? el.innerText.trim() : '';
+            };
+            const btn = document.querySelector('#buyWaiting');
+            return {
+                buy: shown('#verifyModal'),
+                pref: shown('#verifyPrefModal'),
+                queue: shown('#queueModal'),
+                queueText: text('#queueText'),
+                alert: shown('#alertModal') ? text('#alertText') : '',
+                canBuy: !!btn && !btn.disabled,
+            };
+        })()
+    '''
+
+
+def fami_is_submit_cooldown(url, submitted_url, submitted_time, now):
+    """True while the submit issued for `url` is still in flight.
+
+    Bounded by both URL and time: it releases when the page moves on, and
+    expires on its own if the submit failed, so it can never latch.
+    """
+    if not submitted_url or submitted_url != url:
+        return False
+    return (now - submitted_time) < CONST_FAMI_SUBMIT_COOLDOWN
+
+
+def _fami_log_throttled(key, message, debug):
+    """Log a repeating wait message at most once per CONST_FAMI_LOG_INTERVAL."""
+    now = time.time()
+    if now - _state.get(key, 0) >= CONST_FAMI_LOG_INTERVAL:
+        _state[key] = now
+        debug.log(message)
+
+
+async def _fami_redirect_home_throttled(tab, homepage, config_dict, debug):
+    """Go back to the event page from /Home, at most once per reload interval.
+
+    Same guard as tixcraft / funone / ibon: without it a homepage that bounces
+    back to /Home is reopened on every loop pass.
+    """
+    interval = config_dict.get("advanced", {}).get("auto_reload_page_interval", 0)
+    interval = max(interval or 0, CONST_FAMI_MIN_REDIRECT_INTERVAL)
+    now = time.time()
+    if now - _state.get("last_homepage_redirect_time", 0) <= interval:
+        return False
+    _state["last_homepage_redirect_time"] = now
+    debug.log(f"[FAMITICKET MAIN] Redirecting to activity: {homepage[:60]}...")
+    try:
+        await tab.get(homepage)
+    except Exception as exc:
+        debug.log(f"[FAMITICKET MAIN] Redirect failed: {exc}")
+        return False
+    return True
+
+
+async def _fami_read_activity_state(tab, debug):
+    try:
+        page_state = await tab.evaluate(_fami_activity_state_js())
+    except Exception as exc:
+        debug.log(f"[FAMI ACTIVITY] Error reading page state: {exc}")
+        return None
+    return page_state if isinstance(page_state, dict) else None
 
 
 async def nodriver_fami_login(tab, config_dict):
@@ -104,19 +224,40 @@ async def nodriver_fami_login(tab, config_dict):
     return is_login_success
 
 async def nodriver_fami_activity(tab, config_dict):
-    """
-    FamiTicket activity page - click buy button
+    """Stage 3: activity page - click buy unless a dialog is already handling it.
+
+    Returns:
+        bool: True when the buy button was clicked
     """
     debug = util.create_debug_logger(config_dict)
 
-    debug.log("[FAMI ACTIVITY] Looking for buy button (#buyWaiting)")
+    page_state = await _fami_read_activity_state(tab, debug)
+    if page_state is None:
+        return False
 
-    is_button_clicked = False
+    # Stage 7 dialogs are answered by nodriver_fami_verify
+    if page_state.get("buy") or page_state.get("pref"):
+        return False
+
+    if fami_check_queue_status(page_state, debug):
+        return False
+
+    if page_state.get("alert"):
+        _fami_log_throttled("alert_log_time",
+                            f"[FAMI ACTIVITY] Alert shown: {page_state['alert']}", debug)
+
+    if not page_state.get("canBuy"):
+        return False
+
+    if time.time() - _state.get("buy_click_time", 0) < CONST_FAMI_BUY_CLICK_COOLDOWN:
+        _fami_log_throttled("buy_wait_log_time",
+                            "[FAMI ACTIVITY] Buy clicked, waiting for the page to respond", debug)
+        return False
 
     try:
-        click_result = await tab.evaluate('''
-            (function() {
-                var btn = document.querySelector('#buyWaiting');
+        clicked = await tab.evaluate('''
+            (() => {
+                const btn = document.querySelector('#buyWaiting');
                 if (btn && !btn.disabled) {
                     btn.click();
                     return true;
@@ -124,98 +265,268 @@ async def nodriver_fami_activity(tab, config_dict):
                 return false;
             })()
         ''')
-
-        if click_result:
-            is_button_clicked = True
-            debug.log("[FAMI ACTIVITY] Buy button clicked via JS")
-            for _ in range(10):
-                await asyncio.sleep(0.5)
-                current_url = tab.url if hasattr(tab, 'url') else str(tab.target.url)
-                if '/Sales/' in current_url:
-                    debug.log("[FAMI ACTIVITY] Redirected to Sales page")
-                    break
-        else:
-            debug.log("[FAMI ACTIVITY] Buy button not found or disabled")
-
     except Exception as exc:
-        debug.log(f"[FAMI ACTIVITY] Error: {str(exc)}")
+        debug.log(f"[FAMI ACTIVITY] Error: {exc}")
+        return False
 
-    return is_button_clicked
+    if clicked is True:
+        _state["buy_click_time"] = time.time()
+        debug.log("[FAMI ACTIVITY] Buy button clicked (#buyWaiting)")
+        return True
+    return False
+
+
+def fami_check_queue_status(page_state, debug) -> bool:
+    """Stage 11: True while the busy queue dialog is shown (the bot only waits)."""
+    if not page_state.get("queue"):
+        return False
+    queue_text = " ".join(page_state.get("queueText", "").split())
+    _fami_log_throttled("queue_log_time", f"[FAMI QUEUE] Waiting in queue: {queue_text}", debug)
+    return True
+
+
+def _fami_submit_answer_js(fields, answer) -> str:
+    """Script that fills the answer and clicks the dialog's own submit button."""
+    return '''
+        (() => {
+            const input = document.querySelector(%s);
+            const btn = document.querySelector(%s);
+            if (!input || !btn || btn.disabled) return false;
+            input.value = %s;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            btn.click();
+            return true;
+        })()
+    ''' % (json.dumps(fields["input"]), json.dumps(fields["button"]), json.dumps(answer))
+
+
+def _fami_answer_result_js(fields) -> str:
+    """Script that reads the dialog after an answer: still pending, or error text."""
+    return '''
+        (() => {
+            const btn = document.querySelector(%s);
+            const modal = document.querySelector(%s);
+            const error = document.querySelector(%s);
+            const alertModal = document.querySelector('#alertModal');
+            const errorShown = %s === '#alertText'
+                ? !!alertModal && alertModal.classList.contains('show')
+                : true;
+            return {
+                pending: !!btn && btn.disabled,
+                open: !!modal && modal.classList.contains('show'),
+                error: errorShown && error ? error.innerText.trim() : '',
+            };
+        })()
+    ''' % (json.dumps(fields["button"]), json.dumps(fields["modal"]),
+           json.dumps(fields["error"]), json.dumps(fields["error"]))
+
+
+def _fami_answer_outcome(kind, result) -> str:
+    """'accepted' once the dialog closed, 'wrong' for the site's wrong-answer
+    message, 'unknown' while it is still open with no or other text."""
+    if not result.get("open"):
+        return "accepted"
+    error = result.get("error", "")
+    if kind == "buy":
+        return "wrong" if CONST_FAMI_WRONG_ANSWER_TEXT in error else "unknown"
+    return "wrong" if error else "unknown"
+
+
+async def _fami_wait_answer_result(tab, config_dict, fields):
+    """Poll until the site answers (submit button enabled again).
+
+    Returns:
+        dict or None: the dialog state, None when paused, timed out or the page left
+    """
+    script = _fami_answer_result_js(fields)
+    deadline = time.time() + CONST_FAMI_VERIFY_WAIT_MAX
+    while time.time() < deadline:
+        if await sleep_with_pause_check(tab, CONST_FAMI_POLL_INTERVAL, config_dict):
+            return None
+        try:
+            result = await tab.evaluate(script)
+        except Exception:
+            return None
+        if isinstance(result, dict) and not result.get("pending"):
+            return result
+    return None
+
+
+async def _fami_dismiss_alert(tab):
+    """Close a leftover alert (e.g. the last wrong answer) with its own button."""
+    await tab.evaluate('''
+        (() => {
+            const modal = document.querySelector('#alertModal');
+            if (!modal || !modal.classList.contains('show')) return false;
+            const btn = modal.querySelector('[data-dismiss="modal"]');
+            if (btn) btn.click();
+            return !!btn;
+        })()
+    ''')
+
 
 async def nodriver_fami_verify(tab, config_dict, fail_list=None):
-    """
-    FamiTicket verification question handling
+    """Stage 7: answer the buy question or offer verification dialog when shown.
+
+    Answers come from user_guess_string; a wrong one goes into fail_list.
+
+    Returns:
+        tuple: (is_verify_success, fail_list); success is True when no dialog is shown
     """
     if fail_list is None:
         fail_list = []
-
     debug = util.create_debug_logger(config_dict)
 
-    is_verify_success = False
+    page_state = await _fami_read_activity_state(tab, debug)
+    if page_state is None:
+        return False, fail_list
+    kind = "buy" if page_state.get("buy") else "pref" if page_state.get("pref") else None
+    if kind is None:
+        _state.pop("verify_unknown", None)
+        return True, fail_list
+    fields = CONST_FAMI_QUESTION_FIELDS[kind]
+
+    answer_list = util.get_answer_list_from_user_guess_string(config_dict, CONST_MAXBOT_ANSWER_ONLINE_FILE)
+    answer = next((a for a in answer_list if a not in fail_list), "")
+    if not answer:
+        _fami_log_throttled("verify_log_time",
+                            f"[FAMI VERIFY] Question shown ({kind}), no answer left to try", debug)
+        return False, fail_list
 
     try:
-        has_verify_input = await tab.evaluate('''
-            (function() {
-                return document.querySelector('#verifyPrefAnswer') !== null;
-            })()
-        ''')
-
-        if has_verify_input:
-            debug.log("[FAMI VERIFY] Verification input found (#verifyPrefAnswer)")
-
-            auto_guess_enable = config_dict["advanced"].get("auto_guess_options", False)
-
-            # stored as JSON ("a","b") by the settings page, so split(',') keeps the quotes
-            answer_list = util.get_answer_list_from_user_guess_string(config_dict, CONST_MAXBOT_ANSWER_ONLINE_FILE)
-
-            if auto_guess_enable and len(answer_list) == 0:
-                debug.log("[FAMI VERIFY] Auto guess enabled but no implementation yet")
-
-            inferred_answer = ""
-            for answer in answer_list:
-                if answer not in fail_list:
-                    inferred_answer = answer
-                    break
-
-            if inferred_answer:
-                debug.log(f"[FAMI VERIFY] Trying answer: {inferred_answer}")
-
-                await tab.evaluate(f'''
-                    (function() {{
-                        var input = document.querySelector('#verifyPrefAnswer');
-                        if (input) {{
-                            input.value = {json.dumps(inferred_answer)};
-                            input.dispatchEvent(new Event('input', {{ bubbles: true }}));
-                            var event = new KeyboardEvent('keypress', {{ key: 'Enter', keyCode: 13 }});
-                            input.dispatchEvent(event);
-                            var form = input.closest('form');
-                            if (form) form.submit();
-                        }}
-                    }})()
-                ''')
-
-                await asyncio.sleep(0.5)
-
-                still_on_verify = await tab.evaluate('''
-                    (function() {
-                        return document.querySelector('#verifyPrefAnswer') !== null;
-                    })()
-                ''')
-                if still_on_verify:
-                    fail_list.append(inferred_answer)
-                    debug.log(f"[FAMI VERIFY] Answer failed, added to fail_list: {fail_list}")
-                else:
-                    is_verify_success = True
-                    debug.log("[FAMI VERIFY] Verification successful")
-            else:
-                debug.log("[FAMI VERIFY] No valid answer available")
-        else:
-            is_verify_success = True
-
+        await _fami_dismiss_alert(tab)
+        submitted = await tab.evaluate(_fami_submit_answer_js(fields, answer))
     except Exception as exc:
-        debug.log(f"[FAMI VERIFY] Error: {str(exc)}")
+        debug.log(f"[FAMI VERIFY] Error: {exc}")
+        return False, fail_list
+    if submitted is not True:
+        return False, fail_list
 
-    return is_verify_success, fail_list
+    # Answers can be member codes or serials: log the position, not the value
+    answer_tag = f"#{answer_list.index(answer) + 1} ({len(answer)} chars)"
+    debug.log(f"[FAMI VERIFY] Answer {answer_tag} submitted ({kind})")
+    result = await _fami_wait_answer_result(tab, config_dict, fields)
+    if result is None:
+        return False, fail_list
+    outcome = _fami_answer_outcome(kind, result)
+    unknown = _state.setdefault("verify_unknown", {})
+    if outcome == "unknown":
+        # Not proof of success: the next pass reads the dialog again and may
+        # retry, but one answer is given up after CONST_FAMI_VERIFY_UNKNOWN_MAX
+        unknown[answer] = unknown.get(answer, 0) + 1
+        debug.log(f"[FAMI VERIFY] Answer {answer_tag} result unclear "
+                  f"({unknown[answer]}/{CONST_FAMI_VERIFY_UNKNOWN_MAX})")
+        if unknown[answer] < CONST_FAMI_VERIFY_UNKNOWN_MAX:
+            return False, fail_list
+    unknown.pop(answer, None)
+    if outcome != "accepted":
+        fail_list.append(answer)
+        debug.log(f"[FAMI VERIFY] Answer {answer_tag} failed, fail_list size: {len(fail_list)}")
+        return False, fail_list
+
+    debug.log("[FAMI VERIFY] Answer accepted")
+    return True, fail_list
+
+def _fami_ticket_rows_js() -> str:
+    """Script that lists ticket type rows: text and the counts each select offers."""
+    return r'''
+        (() => [...document.querySelectorAll('.ticket')].map((row, idx) => {
+            const select = row.querySelector('select');
+            return {
+                idx: idx,
+                text: (row.innerText || '').trim().replace(/\s+/g, ' '),
+                values: select ? [...select.options].map((o) => o.value).filter((v) => v !== '') : [],
+            };
+        }))()
+    '''
+
+
+def _fami_set_ticket_count_js(row_idx, ticket_number) -> str:
+    """Script that picks ticket_number in one row's select (React reads the change event)."""
+    return '''
+        (() => {
+            const row = document.querySelectorAll('.ticket')[%d];
+            const select = row ? row.querySelector('select') : null;
+            if (!select) return false;
+            const i = [...select.options].findIndex((o) => o.value === %s);
+            if (i < 0) return false;
+            select.selectedIndex = i;
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+        })()
+    ''' % (int(row_idx), json.dumps(str(ticket_number)))
+
+
+def _fami_is_excluded_text(config_dict, text):
+    """True when text matches keyword_exclude.
+
+    util.is_row_match_keyword counts an empty row as a match, which would drop
+    a row whose text has not rendered yet; a blank row is never excluded here.
+    """
+    if not config_dict.get("keyword_exclude", ""):
+        return False
+    if not util.format_keyword_string(text):
+        return False
+    return util.reset_row_text_if_match_keyword_exclude(config_dict, text)
+
+
+def fami_pick_ticket_row(rows, config_dict, ticket_number, debug):
+    """Stage 6: first ticket type row that offers ticket_number and is not excluded.
+
+    The page lists several ticket types (全票, 優待票, 身障票, 套票 ...) and the
+    first one is not always the plain ticket. A bundle row offers only its own
+    size (e.g. 3 for 戰友三人同行), so a row without ticket_number is skipped
+    instead of buying a different count.
+
+    Returns:
+        int or None: row index, None when no row fits
+    """
+    wanted = str(ticket_number)
+    for row in rows:
+        text = row.get("text", "")
+        if _fami_is_excluded_text(config_dict, text):
+            debug.log(f"[FAMI TICKET] Excluded by keyword_exclude: {text[:40]}")
+            continue
+        if wanted not in row.get("values", []):
+            debug.log(f"[FAMI TICKET] No {wanted} on row: {text[:40]}")
+            continue
+        return row.get("idx")
+    debug.log(f"[FAMI TICKET] No ticket type offers {wanted} ticket(s)")
+    return None
+
+
+CONST_FAMI_AREA_REMAIN_PATTERN = re.compile(r"剩餘\s*(\d+)")
+
+
+def fami_filter_excluded_rows(rows, config_dict, debug, tag):
+    """Stage 4/5: drop date or area rows whose text matches the exclude keywords."""
+    if not config_dict.get("keyword_exclude", ""):
+        return rows
+    kept = []
+    for row in rows:
+        text = row.get("txt", row.get("text", ""))
+        if _fami_is_excluded_text(config_dict, text):
+            debug.log(f"[{tag}] Excluded by keyword_exclude: {text[:50]}")
+        else:
+            kept.append(row)
+    return kept
+
+
+def fami_filter_short_areas(areas, ticket_number, debug):
+    """Stage 5: drop areas showing fewer seats left (剩餘 N) than ticket_number.
+
+    Areas marked 熱賣中 show no count and are kept.
+    """
+    kept = []
+    for area in areas:
+        text = area.get("txt", area.get("text", ""))
+        match = CONST_FAMI_AREA_REMAIN_PATTERN.search(text)
+        if match and int(match.group(1)) < ticket_number:
+            debug.log(f"[FAMI AREA] Only {match.group(1)} left, need {ticket_number}: {text[:40]}")
+            continue
+        kept.append(area)
+    return kept
+
 
 async def nodriver_fami_date_auto_select(tab, config_dict, last_activity_url):
     """
@@ -228,9 +539,20 @@ async def nodriver_fami_date_auto_select(tab, config_dict, last_activity_url):
     date_auto_fallback = config_dict.get('date_auto_fallback', False)
     auto_reload_coming_soon_page_enable = config_dict["tixcraft"].get("auto_reload_coming_soon_page", False)
 
-    debug.log(f"[FAMI DATE] date_keyword: {date_keyword}")
-    debug.log(f"[FAMI DATE] auto_select_mode: {auto_select_mode}")
-    debug.log(f"[FAMI DATE] date_auto_fallback: {date_auto_fallback}")
+    # The date list swaps to the area step by AJAX ~1 s after 立即購買, on the
+    # same URL (live 2026-11-25: 18 clicks in that second). Same guard as submit.
+    current_url = tab.url if hasattr(tab, 'url') else str(tab.target.url)
+    if fami_is_submit_cooldown(current_url, _state.get("date_click_url", ""),
+                               _state.get("date_click_time", 0), time.time()):
+        _fami_log_throttled("date_wait_log_time",
+                            "[FAMI DATE] Date clicked, waiting for the area step", debug)
+        return False
+
+    if _state.get("date_config_logged_url") != current_url:
+        _state["date_config_logged_url"] = current_url
+        debug.log(f"[FAMI DATE] date_keyword: {date_keyword}")
+        debug.log(f"[FAMI DATE] auto_select_mode: {auto_select_mode}")
+        debug.log(f"[FAMI DATE] date_auto_fallback: {date_auto_fallback}")
 
     is_date_selected = False
     matched_rows = []
@@ -262,7 +584,15 @@ async def nodriver_fami_date_auto_select(tab, config_dict, last_activity_url):
             elif isinstance(formated_area_list_result, list):
                 formated_area_list = formated_area_list_result
 
-        debug.log(f"[FAMI DATE] Found {len(formated_area_list)} date rows with buy button")
+        row_count = len(formated_area_list)
+        debug.log(f"[FAMI DATE] Found {row_count} date rows with buy button")
+        formated_area_list = fami_filter_excluded_rows(formated_area_list, config_dict, debug, "FAMI DATE")
+        if row_count > 0 and not formated_area_list:
+            # Dates are on sale but all excluded: not the coming-soon empty list,
+            # so do not reload the page for it
+            _fami_log_throttled("date_excluded_log_time",
+                                f"[FAMI DATE] All {row_count} date rows excluded by keyword_exclude", debug)
+            return False
 
         if len(formated_area_list) > 0:
             if len(date_keyword) == 0:
@@ -313,6 +643,8 @@ async def nodriver_fami_date_auto_select(tab, config_dict, last_activity_url):
 
                 if click_result:
                     is_date_selected = True
+                    _state["date_click_url"] = current_url
+                    _state["date_click_time"] = time.time()
                     debug.log(f"[FAMI DATE SELECT] Selected date: {target_text[:50]}...")
                 else:
                     debug.log("[FAMI DATE] Button not found in target row")
@@ -415,6 +747,9 @@ async def nodriver_fami_area_auto_select(tab, config_dict, area_keyword_item):
                 formated_area_list = formated_area_list_result
 
         debug.log(f"[FAMI AREA] Found {len(formated_area_list)} available areas")
+        formated_area_list = fami_filter_excluded_rows(formated_area_list, config_dict, debug, "FAMI AREA")
+        formated_area_list = fami_filter_short_areas(
+            formated_area_list, config_dict.get("ticket_number", 2), debug)
 
         if len(formated_area_list) > 0:
             if len(area_keyword_item) == 0:
@@ -534,11 +869,67 @@ async def nodriver_fami_date_to_area(tab, config_dict, last_activity_url):
 
     return is_area_selected
 
+async def nodriver_fami_ticket_agree(tab, config_dict):
+    """Stage 9: tick the terms checkboxes on the Sales ticket page.
+
+    Both .ts-note__check boxes are required: the site's React form
+    (/Sales/Scripts/bundle.js) refuses 確認選購 with "請勾選已詳細閱讀並同意相關
+    條款及契約。" unless the vendor terms (personal data for the organiser) and
+    the member terms / sales contract are both ticked. A real click fires the
+    React onChange; setting .checked would not update its state.
+
+    Returns:
+        int: number of checkboxes ticked by this call
+    """
+    debug = util.create_debug_logger(config_dict)
+    try:
+        ticked = await tab.evaluate('''
+            (() => {
+                let count = 0;
+                document.querySelectorAll('.ts-note__check').forEach((cb) => {
+                    if (!cb.checked) {
+                        cb.click();
+                        count++;
+                    }
+                });
+                return count;
+            })()
+        ''')
+    except Exception as exc:
+        debug.log(f"[FAMI AGREE] Error: {exc}")
+        return 0
+    ticked = ticked if isinstance(ticked, int) else 0
+    debug.log(f"[FAMI AGREE] Ticked {ticked} terms checkbox(es)")
+    return ticked
+
+
+def _fami_notify_no_ticket_type(config_dict, url, ticket_number, debug):
+    """Tell the user once per ticket page that no ticket type fits.
+
+    The bot does not buy a different count on its own, so the user has to
+    change 票數 / 排除關鍵字 or pick a ticket type by hand.
+    """
+    if _state.get("no_ticket_type_url") == url:
+        return
+    _state["no_ticket_type_url"] = url
+    debug.log(f"[FAMI TICKET] No ticket type offers {ticket_number} ticket(s) "
+              "(or all are excluded); not buying a different count - pick one by hand")
+    if config_dict.get("advanced", {}).get("play_sound", {}).get("ticket", True):
+        play_sound_while_ordering(config_dict)
+
+
 async def nodriver_fami_ticket_select(tab, config_dict):
     """
     FamiTicket ticket selection page handling
     """
     debug = util.create_debug_logger(config_dict)
+
+    current_url = tab.url if hasattr(tab, 'url') else str(tab.target.url)
+    if fami_is_submit_cooldown(current_url, _state.get("submit_url", ""),
+                               _state.get("submit_time", 0), time.time()):
+        _fami_log_throttled("submit_wait_log_time",
+                            "[FAMI TICKET] Submitted, waiting for the cart", debug)
+        return False
 
     debug.log("[FAMI TICKET] Processing ticket selection page")
 
@@ -554,50 +945,24 @@ async def nodriver_fami_ticket_select(tab, config_dict):
         ticket_number = config_dict.get("ticket_number", 2)
         debug.log(f"[FAMI TICKET] Selecting ticket number: {ticket_number}")
 
-        select_result = await tab.evaluate(f'''
-            (function() {{
-                var select = document.querySelector('.ticket select, .ticket-selector select');
-                if (select) {{
-                    var targetValue = "{ticket_number}";
-                    for (var i = 0; i < select.options.length; i++) {{
-                        if (select.options[i].value == targetValue) {{
-                            select.selectedIndex = i;
-                            select.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                            return true;
-                        }}
-                    }}
-                    for (var i = select.options.length - 1; i >= 0; i--) {{
-                        if (select.options[i].value && select.options[i].value !== "") {{
-                            select.selectedIndex = i;
-                            select.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                            return true;
-                        }}
-                    }}
-                }}
-                return false;
-            }})()
-        ''')
+        rows = await tab.evaluate(_fami_ticket_rows_js())
+        rows = rows if isinstance(rows, list) else []
+        target_idx = fami_pick_ticket_row(rows, config_dict, ticket_number, debug)
+        if target_idx is None:
+            # No rows yet is a blank render, not a reason to alert the user
+            if rows:
+                _fami_notify_no_ticket_type(config_dict, current_url, ticket_number, debug)
+            return False
 
-        if select_result:
-            debug.log("[FAMI TICKET] Ticket number selected")
+        select_result = await tab.evaluate(_fami_set_ticket_count_js(target_idx, ticket_number))
+        if select_result is not True:
+            debug.log(f"[FAMI TICKET] Could not set {ticket_number} on ticket row {target_idx}")
+            return False
+        debug.log(f"[FAMI TICKET] Ticket number {ticket_number} selected on row {target_idx}")
 
         await asyncio.sleep(0.3)
 
-        checkbox_result = await tab.evaluate('''
-            (function() {
-                var checkboxes = document.querySelectorAll('.ts-note__check');
-                var checked = 0;
-                checkboxes.forEach(function(cb) {
-                    if (!cb.checked) {
-                        cb.click();
-                        checked++;
-                    }
-                });
-                return checked;
-            })()
-        ''')
-
-        debug.log(f"[FAMI TICKET] Checked {checkbox_result} checkboxes")
+        await nodriver_fami_ticket_agree(tab, config_dict)
 
         await asyncio.sleep(0.3)
 
@@ -615,13 +980,10 @@ async def nodriver_fami_ticket_select(tab, config_dict):
         if submit_result:
             debug.log("[FAMI TICKET] Submit button clicked")
             result = True
-
-            for _ in range(10):
-                await asyncio.sleep(0.5)
-                current_url = tab.url if hasattr(tab, 'url') else str(tab.target.url)
-                if '/Order/' in current_url or '/Checkout/' in current_url:
-                    debug.log("[FAMI TICKET] Redirected to order page")
-                    break
+            # Return to the main loop at once; the cooldown stops a resubmit
+            # until the cart shows (page type "cart") or the time runs out.
+            _state["submit_url"] = current_url
+            _state["submit_time"] = time.time()
         else:
             debug.log("[FAMI TICKET] Submit button not available or disabled")
 
@@ -636,8 +998,6 @@ async def nodriver_fami_home_auto_select(tab, config_dict, last_activity_url):
     """
     debug = util.create_debug_logger(config_dict)
 
-    debug.log("[FAMI HOME] Processing home/sales page")
-
     page_type = await tab.evaluate('''
         (function() {
             if (document.querySelector('.purchase-detail')) return 'cart';
@@ -648,7 +1008,13 @@ async def nodriver_fami_home_auto_select(tab, config_dict, last_activity_url):
         })()
     ''')
 
-    if debug.enabled:
+    # Called every loop pass; log the step once when it changes (FunOne /
+    # FANSI GO last_page_type), not 5 lines per pass while the cart loads.
+    is_new_page_type = _state.get("last_page_type") != page_type
+    _state["last_page_type"] = page_type
+
+    if debug.enabled and is_new_page_type:
+        debug.log("[FAMI HOME] Processing home/sales page")
         debug.log(f"[FAMI HOME DEBUG] Page type detected: '{page_type}'")
         debug_selectors = await tab.evaluate('''
             (function() {
@@ -665,7 +1031,8 @@ async def nodriver_fami_home_auto_select(tab, config_dict, last_activity_url):
 
     # 1. Cart page
     if page_type == 'cart':
-        debug.log("[FAMI HOME] Detected cart/order page")
+        if is_new_page_type:
+            debug.log("[FAMI HOME] Detected cart/order page")
         next_result = await tab.evaluate('''
             (function() {
                 var btn = document.querySelector('.purchase-detail__next');
@@ -685,12 +1052,14 @@ async def nodriver_fami_home_auto_select(tab, config_dict, last_activity_url):
 
     # 2. Ticket selection page
     if page_type == 'ticket':
-        debug.log("[FAMI HOME] Detected ticket selection page")
+        if is_new_page_type:
+            debug.log("[FAMI HOME] Detected ticket selection page")
         return await nodriver_fami_ticket_select(tab, config_dict)
 
     # 3. Area selection page
     if page_type == 'area':
-        debug.log("[FAMI HOME] Detected area selection page")
+        if is_new_page_type:
+            debug.log("[FAMI HOME] Detected area selection page")
         if config_dict["area_auto_select"].get("enable", True):
             is_area_selected = await nodriver_fami_date_to_area(tab, config_dict, last_activity_url)
 
@@ -712,6 +1081,37 @@ async def nodriver_fami_home_auto_select(tab, config_dict, last_activity_url):
 
     return False
 
+async def _fami_order_step(tab):
+    """Which Sales step is on screen: 'cart' (.purchase-detail, order held),
+    'ticket' (.ticket__title), '' for anything else (date / area / a blank
+    re-render), or None when the page cannot be read."""
+    try:
+        step = await tab.evaluate(
+            "document.querySelector('.purchase-detail') ? 'cart'"
+            " : (document.querySelector('.ticket__title') ? 'ticket' : '')")
+    except Exception:
+        return None
+    return step if step in ('cart', 'ticket', '') else None
+
+
+def _fami_notify_order(config_dict, debug):
+    """Stage 10: order sound and Discord/Telegram notifications, once per order visit.
+
+    The cart holds the order for 10 minutes (site 購票須知 #11) and the ticket
+    status reads 準備繳款, so reaching it means the tickets are secured and the
+    user has to pay in time. Notifications follow the user's settings: the
+    sound switch here, the webhook / bot fields inside the send_* helpers.
+    """
+    if _state.get("played_sound_order"):
+        return
+    _state["played_sound_order"] = True
+    debug.log("[FAMITICKET] Tickets held in the cart - pay within 10 minutes")
+    if config_dict.get("advanced", {}).get("play_sound", {}).get("order", True):
+        play_sound_while_ordering(config_dict)
+    send_discord_notification(config_dict, "order", "FamiTicket")
+    send_telegram_notification(config_dict, "order", "FamiTicket")
+
+
 async def nodriver_famiticket_main(tab, url, config_dict):
     """
     FamiTicket main function - URL router
@@ -725,16 +1125,25 @@ async def nodriver_famiticket_main(tab, url, config_dict):
 
     debug = util.create_debug_logger(config_dict)
 
-    debug.log(f"[FAMITICKET MAIN] Processing URL: {url[:80]}...")
+    # The main loop calls this every ~0.1 s; log a URL once, not on every pass
+    is_new_url = _state.get("last_logged_url") != url
+    if is_new_url:
+        _state["last_logged_url"] = url
+        debug.log(f"[FAMITICKET MAIN] Processing URL: {url[:80]}...")
 
     result = False
 
     try:
         if '/Payment/' in url:
+            _fami_notify_order(config_dict, debug)
             if not _state.get("payment_logged", False):
-                print("[FAMITICKET MAIN] Payment page detected - waiting for user to complete payment")
+                debug.log("[FAMITICKET MAIN] Payment page detected - waiting for user to complete payment")
                 _state["payment_logged"] = True
             return True
+
+        if '/Sales/Home/Index/' not in url:
+            _state["played_sound_order"] = False
+            _state["last_page_type"] = ""
 
         if '/Home/User/SignIn' in url and '/SignInCheck' not in url:
             fami_account = config_dict["accounts"].get("fami_account", "")
@@ -750,6 +1159,15 @@ async def nodriver_famiticket_main(tab, url, config_dict):
             )
 
         elif '/Sales/Home/Index/' in url:
+            order_step = await _fami_order_step(tab)
+            if order_step == 'cart':
+                _state["submit_time"] = 0
+                _fami_notify_order(config_dict, debug)
+            elif order_step == 'ticket':
+                # Only the ticket step means a new order can follow. A failed
+                # read or the blank re-render on the way to /Payment/ keeps the
+                # flag, so one held order notifies once.
+                _state["played_sound_order"] = False
             if config_dict["date_auto_select"].get("enable", True):
                 result = await nodriver_fami_home_auto_select(
                     tab, config_dict, _state["last_activity"]
@@ -757,15 +1175,23 @@ async def nodriver_famiticket_main(tab, url, config_dict):
 
         elif url.endswith('/Home/') or url.endswith('/Home'):
             homepage = config_dict.get("homepage", "")
-            if homepage and '/Home/Activity/Info/' in homepage:
-                debug.log(f"[FAMITICKET MAIN] Redirecting to activity: {homepage[:60]}...")
-                await tab.get(homepage)
-                result = True
-            else:
+            # Login lands on /Home/; go back to the event page
+            if '/Home/Activity/Info/' in homepage:
+                result = await _fami_redirect_home_throttled(tab, homepage, config_dict, debug)
+            elif '/Sales/Home/Index/' in homepage:
+                # The Sales guid is a session link made by 我要購票
+                # (ToWaiting -> ToBuy -> ToCheckPref -> ToSales); opened
+                # directly it bounces to /Home, so it cannot be a target.
+                if not _state.get("sales_homepage_warned"):
+                    _state["sales_homepage_warned"] = True
+                    print(CONST_FAMI_SALES_HOMEPAGE_REMINDER)
+                    debug.log("[FAMITICKET MAIN] homepage is a Sales session link and bounces to /Home")
+            elif is_new_url:
                 debug.log("[FAMITICKET MAIN] On homepage, no redirect needed")
 
         else:
-            debug.log(f"[FAMITICKET MAIN] Unknown URL pattern, clearing fail_list")
+            if is_new_url:
+                debug.log("[FAMITICKET MAIN] Unknown URL pattern, clearing fail_list")
             _state["fail_list"] = []
 
     except Exception as exc:

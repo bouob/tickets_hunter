@@ -453,6 +453,10 @@ async def nodrver_block_urls(tab, config_dict):
         # Cookie consent geolocation
         '*geolocation.onetrust.com/*',
 
+        # Ketch consent manager (TixCraft family, replaced OneTrust)
+        '*ketchcdn.com/*',
+        '*ketchjs.com/*',
+
         # Ad / behavior trackers on the legacy ASP.NET sites (KHAM, Ticket.com,
         # UDN) -- audit 2026-08-23. A/B verified: ticket links, buttons, body
         # text and console error count are identical with these blocked.
@@ -465,6 +469,7 @@ async def nodrver_block_urls(tab, config_dict):
         '*analytics.tiktok.com/*',
         '*tiktokw.us/*',
         '*ib.adnxs.com/*',
+        '*tag.flvcdn.net/*',  # Meta CAPI Gateway loader
 
         # AviviD / Likr (Ticket.com): behavior tracking + push marketing
         '*.likr.tw/*',
@@ -788,6 +793,11 @@ async def main(args):
                     print(f"[MCP DEBUG] Warning: Could not save port to file: {e}")
             initial_tab = driver.main_tab
             if initial_tab:
+                if config_dict["advanced"]["headless"]:
+                    if not await nodriver_fix_headless_client_hints(driver, initial_tab, config_dict):
+                        util.create_debug_logger(config_dict).log(
+                            "[HEADLESS] Warning: native Client Hints not restored; "
+                            "navigator.userAgentData may be empty (detectable)")
                 await nodrver_block_urls(initial_tab, config_dict)
             tab = await nodriver_goto_homepage(driver, config_dict)
             if tab is None:
@@ -1016,6 +1026,11 @@ async def main(args):
             tab = await nodriver_kham_main(tab, url, config_dict, ocr)
 
         # https://ticketplus.com.tw/*
+        # Stop after a purchase until the user opens an activity page again (#422).
+        if ticketplus_purchase_done and 'ticketplus.com' in url and is_ticketplus_event_page(url):
+            print("[TICKETPLUS] Activity page opened after purchase, resuming")
+            ticketplus_purchase_done = False
+
         if 'ticketplus.com' in url and not ticketplus_purchase_done:
             tp_status = await nodriver_ticketplus_main(tab, url, config_dict, ocr, Captcha_Browser)
 

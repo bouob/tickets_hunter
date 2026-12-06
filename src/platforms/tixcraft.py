@@ -42,7 +42,6 @@ from nodriver_common import (
 )
 
 __all__ = [
-    "nodriver_tixcraft_home_close_window",
     "nodriver_tixcraft_redirect",
     "nodriver_ticketmaster_parse_zone_info",
     "get_ticketmaster_target_area",
@@ -81,6 +80,10 @@ _state = {}
 # the URL flips before the form renders, and nodriver_tixcraft_auto_ocr reads a
 # missing input as "no captcha" and ends the OCR loop on the first pass.
 CONST_TICKETMASTER_CAPTCHA_WAIT_SEC = 6.0
+
+# Seconds nodriver_fill_verify_form waits for TixCraft's jQuery submit handler
+# before submitting anyway (the handler may be undetectable after a site change).
+CONST_TIXCRAFT_VERIFY_READY_WAIT_SEC = 3.0
 
 
 # Keywords that identify serial-number / membership-code / promo-code style
@@ -237,21 +240,10 @@ def _is_page_reload_enabled(config_dict, debug, log_tag):
         logged_tags.discard(log_tag)
         return True
     if debug.enabled and log_tag not in logged_tags:
-        debug.log(f"[{log_tag}] auto_reload_page_interval={interval!r}, page reload disabled")
+        debug.log(f"[{log_tag}] auto_reload_page_interval={interval!r}, page reload disabled, staying on this page")
         logged_tags.add(log_tag)
     return False
 
-
-async def nodriver_tixcraft_home_close_window(tab):
-    if _state.get('cookie_accepted'):
-        return
-    try:
-        accept_all_cookies_btn = await tab.query_selector('#onetrust-accept-btn-handler')
-        if accept_all_cookies_btn:
-            await accept_all_cookies_btn.click()
-            _state['cookie_accepted'] = True
-    except:
-        pass
 
 async def nodriver_tixcraft_redirect(tab, url):
     ret = False
@@ -852,7 +844,7 @@ async def nodriver_ticketmaster_date_auto_select(tab, config_dict):
         else:
             # T019: Fallback disabled - strict mode
             debug.log(f"[TICKETMASTER DATE FALLBACK] date_auto_fallback=false, fallback is disabled")
-            debug.log(f"[TICKETMASTER DATE SELECT] No date selected, will reload page and retry")
+            debug.log(f"[TICKETMASTER DATE SELECT] No date selected")
 
     # Select target
     if formated_area_list is None or len(formated_area_list) == 0:
@@ -1522,12 +1514,17 @@ async def nodriver_fill_verify_form(tab, config_dict, inferred_answer_string, fa
             (function() {{
                 var input = document.querySelector("{input_text_css}");
                 if (input) {{
+                    const form = input.closest("form");
+                    const $ = window.jQuery;
+                    const events = (form && $ && $._data) ? ($._data(form, "events") || {{}}) : {{}};
                     return {{
                         exists: true,
-                        value: input.value || ""
+                        value: input.value || "",
+                        ready: document.readyState === "complete" || !!events.submit,
+                        page: performance.timeOrigin
                     }};
                 }}
-                return {{ exists: false, value: "" }};
+                return {{ exists: false, value: "", ready: false }};
             }})()
         ''')
         input_info = util.parse_nodriver_result(input_info)
@@ -1535,6 +1532,25 @@ async def nodriver_fill_verify_form(tab, config_dict, inferred_answer_string, fa
         if not input_info or not input_info.get('exists', False):
             debug.log("[VERIFY FORM] Input field not found:", input_text_css)
             return is_answer_sent, fail_list
+
+        # TixCraft binds the ajax submit handler on jQuery ready. Submitting
+        # before that posts the form natively: the page reloads, no alert
+        # appears, and the answer is already in fail_list, so it never resends.
+        # The wait is capped per document (timeOrigin) so a site change that
+        # hides the handler does not block submitting forever.
+        if len(inferred_answer_string) > 0 and not input_info.get('ready', False):
+            page_id = input_info.get('page')
+            ready_wait = _state.get("verify_ready_wait")
+            if not ready_wait or ready_wait[0] != page_id:
+                ready_wait = (page_id, time.time())
+                _state["verify_ready_wait"] = ready_wait
+            if time.time() - ready_wait[1] < CONST_TIXCRAFT_VERIFY_READY_WAIT_SEC:
+                debug.log("[VERIFY FORM] Page still loading, waiting before submit")
+                await asyncio.sleep(check_input_interval)
+                return is_answer_sent, fail_list
+            debug.log(f"[VERIFY FORM] Submit handler not detected after {CONST_TIXCRAFT_VERIFY_READY_WAIT_SEC:.0f}s, submitting anyway")
+        else:
+            _state.pop("verify_ready_wait", None)
 
         inputed_value = input_info.get('value', '')
 
@@ -1599,6 +1615,7 @@ async def nodriver_fill_verify_form(tab, config_dict, inferred_answer_string, fa
                     debug.log(f"[VERIFY FORM] Failed to click button: {btn_exc}")
 
             if is_button_clicked:
+                _state.pop("verify_ready_wait", None)
                 is_answer_sent = True
                 fail_list.append(inferred_answer_string)
                 debug.log(f"[VERIFY FORM] Answer sent, attempt #{len(fail_list)}")
@@ -1859,14 +1876,13 @@ async def nodriver_tixcraft_date_auto_select(tab, url, config_dict, domain_name)
         else:
             # T019: Fallback disabled - strict mode (no selection, but still reload)
             debug.log(f"[DATE FALLBACK] date_auto_fallback=false, fallback is disabled")
-            debug.log(f"[DATE SELECT] No date selected, will reload page and retry")
+            debug.log(f"[DATE SELECT] No date selected")
             # Don't return - let reload logic execute below
             # matched_blocks remains None (no selection will be made)
 
     # T020: Handle case when formated_area_list is empty or None (all options excluded or sold out)
     if formated_area_list is None or len(formated_area_list) == 0:
         debug.log(f"[DATE FALLBACK] No available options after exclusion")
-        debug.log(f"[DATE SELECT] Will reload page and retry")
         # Don't return - let reload logic execute at function end
         is_date_clicked = False
         target_area = None  # Skip selection when no options available
@@ -2077,7 +2093,7 @@ async def nodriver_tixcraft_area_auto_select(tab, url, config_dict):
             else:
                 # T023: Fallback disabled - strict mode (no selection, but still reload)
                 debug.log(f"[AREA FALLBACK] area_auto_fallback=false, fallback is disabled")
-                debug.log(f"[AREA SELECT] No area selected, will reload page and retry")
+                debug.log(f"[AREA SELECT] No area selected")
                 # Don't return - let reload logic execute below
                 # matched_blocks remains None (no selection will be made)
                 # is_need_refresh remains True (will trigger reload)
@@ -2092,7 +2108,6 @@ async def nodriver_tixcraft_area_auto_select(tab, url, config_dict):
     # T024: Handle case when matched_blocks is empty or None (all options excluded or sold out)
     if matched_blocks is None or len(matched_blocks) == 0:
         debug.log(f"[AREA FALLBACK] No available options after exclusion")
-        debug.log(f"[AREA SELECT] Will reload page and retry")
         # Don't return - let reload logic execute below
         is_need_refresh = True  # Ensure reload will happen
         target_area = None  # Skip selection when no options available
@@ -2170,7 +2185,19 @@ async def nodriver_get_tixcraft_target_area(el, config_dict, area_keyword_item,
             return True, None
 
     if not area_list or len(area_list) == 0:
-        debug.log(f"[AREA KEYWORD] No areas found")
+        # TixCraft wraps only buyable areas in <a>; a sold-out area is a bare
+        # <li><font>... sold out</font></li>, so listed <li> without any <a>
+        # means every area is sold out (issue #448). Counted only for the log.
+        listed_count = 0
+        if debug.enabled:
+            try:
+                listed_count = len(await el.query_selector_all('li'))
+            except Exception:
+                pass
+        if listed_count > 0:
+            debug.log(f"[AREA KEYWORD] No clickable area: all {listed_count} listed areas are sold out")
+        else:
+            debug.log(f"[AREA KEYWORD] No areas found")
         return True, None
 
     debug.log(f"[AREA KEYWORD] Found {len(area_list)} area(s) to check")
@@ -3488,8 +3515,6 @@ async def nodriver_tixcraft_main(tab, url, config_dict, ocr, Captcha_Browser):
         return False
     if elapsed is not None:
         debug.log(f"[TIXCRAFT] Queue-IT passed (waited {elapsed:.1f}s)")
-
-    await nodriver_tixcraft_home_close_window(tab)
 
     # EPS block detection for TixCraft family and Ticketmaster domains (Issue #289)
     if _is_tixcraft_soft_block_scope(url) or 'ticketmaster' in url:

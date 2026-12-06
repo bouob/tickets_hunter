@@ -14,7 +14,17 @@
 本專案使用 **zendriver**（nodriver 的活躍 fork，支援 Chrome 145+）作為唯一搶票引擎。平台邏輯已拆分至 `src/platforms/` 目錄，各平台一個模組。
 
 送出 PR 前請先閱讀 [`docs/02-development/code-boundaries.md`](docs/02-development/code-boundaries.md)，
-其中定義了模組職責、依賴方向、命名慣例與禁止模式；另見根目錄的 [`CLAUDE.md`](CLAUDE.md)（AI 編碼工具的專案指南）。
+其中定義了模組職責、依賴方向、命名慣例與禁止模式；另見根目錄的 [`AGENTS.md`](AGENTS.md)（AI 編碼工具的專案規則）。
+
+## 使用 AI 編碼工具貢獻
+
+歡迎用 Codex、Cursor、Copilot、Gemini CLI、Claude Code 等工具協助開發，這些工具會自動讀取根目錄的
+[`AGENTS.md`](AGENTS.md)（Claude Code 經由 `CLAUDE.md` 匯入同一份）。請注意：
+
+- **送出 PR 的人對內容負責。** AI 產生的程式碼也必須由你親自讀過，並在真實活動頁實際跑過。
+- **不要讓 AI 無人看管地開 Issue 或 PR**，也不要讓它自動回覆別人的 Issue。
+- **AGENTS.md「必須先停下來問人的變更」列出的情況**，先在 Issue 討論，不要直接送 PR。
+- 規則有疑問或想調整，請開 Issue；直接修改 `AGENTS.md` / `CLAUDE.md` 的 PR 會在維護者下次同步時被覆蓋。
 
 ## 貢獻流程
 
@@ -153,10 +163,12 @@ git push origin fix/123-ticketplus-date-list
 - [ ] 修改範圍與 Issue 的「建議修法」一致，未夾帶無關變更
 - [ ] 程式碼遵循專案風格
 - [ ] `.py` 檔案中沒有使用 emoji
-- [ ] 已測試變更功能正常
+- [ ] `python .github/scripts/pr_checks.py` 沒有 ERROR
+- [ ] PR 的「驗證證據」已寫明實際跑過的平台、活動類型與走到哪一頁
 - [ ] 無敏感資訊（密碼、API key 等）
 
-> PR 內容有自動檢查：偵測不到 Issue 連結時會標記失敗並留言提醒，補上編號後會自動通過。
+> PR 有兩項自動檢查：偵測不到 Issue 連結時會標記失敗，補法寫在該次檢查的 Summary，補上編號後會自動通過；
+> `PR Checks` 會跑和本機相同的 `pr_checks.py`。
 
 ## 程式碼規範
 
@@ -167,12 +179,14 @@ git push origin fix/123-ticketplus-date-list
 
 ## 測試
 
+公開庫不含測試套件（由維護者另行維護），外部貢獻以下面兩步為準：
+
 ```bash
-cd src
-python nodriver_tixcraft.py --input settings.json
+python .github/scripts/pr_checks.py              # 語法、emoji、依賴方向、私人檔案（CI 跑同一支）
+cd src && python nodriver_tixcraft.py --input settings.json   # 實機跑一次
 ```
 
-確認：瀏覽器正常啟動、Console 無錯誤。
+確認：瀏覽器正常啟動、Console 無錯誤，並實際走到你修改的那一頁。
 
 ## 問題回報
 

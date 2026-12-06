@@ -3,13 +3,14 @@
 <head>
   <title>Tickets Hunter - 多平台搶票自動化系統</title>
   <meta charset="UTF-8" />
+  <meta name="color-scheme" content="light dark" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <link href="dist/bootstrap/bootstrap.min.css" rel="stylesheet" />
   <script src="dist/bootstrap/bootstrap.min.js"></script>
   <script src="dist/jquery.min.js"></script>
-  <link rel="stylesheet" type="text/css" href="css/settings.css?v=2026111111" />
+  <link rel="stylesheet" type="text/css" href="css/settings.css?v=2026120513" />
   <link rel="icon" href="/favicon-32x32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="/favicon-16x16.png" sizes="16x16" type="image/png">
   <link rel="icon" href="/favicon.ico">
@@ -164,7 +165,7 @@
 
 <!-- 版本資訊 -->
 <div class="alert alert-info" role="alert">
-  <p class="mb-0"><strong>版本</strong>：Tickets Hunter (2026.11.11) | <strong>技術支援</strong>：Claude Code AI 輔助開發</p>
+  <p class="mb-0"><strong>版本</strong>：Tickets Hunter (2026.12.05) | <strong>技術支援</strong>：Claude Code AI 輔助開發</p>
 </div>
 
 <!-- 開發狀態提示（可展開） -->
@@ -863,7 +864,7 @@
           <div class="col-sm-10 col-lg-8 col-xl-6">
             <input type="text" id="discount_code" value="" class="form-control" placeholder="優惠序號 / 加購序號 / 會員序號">
             <small class="form-text text-muted">
-              適用於所有平台的優惠代碼（優惠序號、加購序號、會員序號等），程式會自動偵測並填入所有符合的輸入欄位。目前支援：TicketPlus、KKTIX；亦作為 TixCraft 驗證題的最終 fallback（當「使用者自定字典」為空且「自動猜測驗證問題」未啟用時使用）。
+              適用於所有平台的優惠代碼（優惠序號、加購序號、會員序號等），程式會自動偵測並填入所有符合的輸入欄位。目前支援：TicketPlus、KKTIX、寬宏（優先購會員碼）；亦作為 TixCraft 驗證題的最終 fallback（當「使用者自定字典」為空且「自動猜測驗證問題」未啟用時使用）。
             </small>
           </div>
         </div>
@@ -897,7 +898,7 @@
               <label for="credit_card_prefix" class="col-sm-2 col-form-label">信用卡卡號前綴(數字)</label>
               <div class="col-sm-10 col-lg-8 col-xl-6">
                 <input class="form-control" id="credit_card_prefix" value="" placeholder="例如：412345 或 41234567" maxlength="8" inputmode="numeric" />
-                <div class="form-text">部分平台可能需要驗證信用卡卡號前綴，請依活動要求輸入前幾碼</div>
+                <div class="form-text">部分平台可能需要驗證信用卡卡號前綴，請依活動要求輸入前幾碼。目前支援：iBon、TicketPlus、寬宏（優先購）</div>
               </div>
             </div>
           </div>
@@ -1336,7 +1337,7 @@
   </div>
 </div>
 
-  <script src="help-content.js?v=2026111116"></script>
-  <script src="settings.js?v=2026111116"></script>
+  <script src="help-content.js?v=2026120513"></script>
+  <script src="settings.js?v=2026120513"></script>
 </body>
 </html>

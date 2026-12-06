@@ -1,7 +1,7 @@
 # 函式結構分析與平台索引
 
 **文件說明**：提供 Tickets Hunter 專案的模組結構、核心函式索引、平台實作分析與功能完整度評分
-**最後更新**：2026-11-04
+**最後更新**：2026-12-05
 
 ---
 
@@ -127,7 +127,6 @@
 ├── nodriver_tixcraft_reload_captcha
 ├── nodriver_tixcraft_get_ocr_answer
 ├── nodriver_tixcraft_auto_ocr
-├── nodriver_tixcraft_home_close_window
 ├── nodriver_tixcraft_redirect
 └── nodriver_ticket_number_select_fill
 ```
@@ -252,7 +251,7 @@ KHAM 主流程 (含 UDN 售票網、Ticket.com.tw、中職售票 UTK RWD)，檔�
 ├── nodriver_kham_go_buy_redirect        # ✅
 ├── nodriver_kham_check_realname_dialog  # ✅
 ├── nodriver_kham_allow_not_adjacent_seat # ✅
-├── nodriver_kham_switch_to_auto_seat    # ✅
+├── nodriver_kham_switch_to_auto_seat    # ✅ 讀頁面 buyC 確認電腦配位，未確認則本輪不點票區（#458）
 ├── nodriver_kham_check_captcha_text_error # ✅
 ├── nodriver_kham_product                # ✅
 ├── nodriver_kham_area_auto_select       # ✅ (Feature 003: Early Return + Fallback)
@@ -260,6 +259,13 @@ KHAM 主流程 (含 UDN 售票網、Ticket.com.tw、中職售票 UTK RWD)，檔�
 ├── nodriver_kham_auto_ocr              # ✅
 ├── nodriver_kham_captcha                # ✅
 ├── nodriver_kham_performance            # ✅
+├── nodriver_kham_vip_auto_fill          # ✅ 會員優先購彈窗填寫與送出（#456）
+├── kham_vip_field_kind                  # ✅ 彈窗欄位標籤分類：序號類／卡號類（純函式）
+├── kham_vip_answer                      # ✅ 依分類取優惠代碼或信用卡卡號前綴（純函式）
+├── kham_should_dismiss_alert            # ✅ 只關閉售完類原生 alert（純函式，#452）
+├── _kham_register_alert_handler         # ✅ 每個分頁註冊一次原生對話框 handler（#452）
+├── _kham_refresh_area_counts            # ✅ 票區頁按「更新票數」，失敗退回整頁重新整理（#457）
+├── _kham_login_captcha_value            # ✅ 讀登入頁驗證碼欄 #CHK 的值
 │
 ├── 中職售票 UTK RWD 模組 (中信兄弟/味全龍/富邦悍將＋籃球中信特攻/富邦勇士，尚未真站實測)
 ├── is_utk_rwd_url                       # ✅ 依 CONST_UTK_RWD_TENANTS 判斷網域，主迴圈路由用
@@ -765,7 +771,6 @@ with_pause_check(task_func, config_dict, *args, **kwargs)      # ✅
 
 ### 函式清單 (platforms/tixcraft.py)
 - `async nodriver_tixcraft_main()` - 主控制器 ✅
-- `async nodriver_tixcraft_home_close_window()` - 關閉彈出視窗 ✅
 - `async nodriver_tixcraft_redirect()` - 頁面重新導向 ✅
 - `async nodriver_tixcraft_date_auto_select()` - 自動選擇日期 ✅
 - `async nodriver_get_tixcraft_target_area()` - 取得目標區域 ✅
