@@ -1,6 +1,6 @@
 **文件說明**：Tickets Hunter 的程式碼邊界規範，定義模組職責、依賴方向、命名慣例與禁止模式。提交 PR 前請先閱讀。
 
-**最後更新**：2026-09-16
+**最後更新**：2026-12-22
 
 ---
 
@@ -16,18 +16,20 @@
 - **`nodriver_common.py`** — 共用瀏覽器基礎設施：DOM 操作、暫停機制、Cloudflare、瀏覽器初始化、OCR 工廠、通知。禁止：平台業務邏輯、import `platforms/*` 或 `nodriver_tixcraft`。
 - **`platforms/*.py`** — 各平台 12 階段流程，一平台一檔（家族平台同檔，如 tixcraft + ticketmaster）。狀態用模組層級 `_state = {}`；平台常數定義在各自模組。禁止：跨平台 import、import `nodriver_tixcraft`。
 - **`util.py`** — 純跨平台工具：文字比對、關鍵字解析、字串正規化、檔案 I/O、DebugLogger、CAPTCHA 數學猜測。禁止：平台選擇器／URL、業務邏輯、import `settings` 或 `nodriver_tixcraft`。此檔為所有平台共用，修改前務必評估跨平台影響。
-- **`settings.py`** — 設定 CRUD 與 Tornado Web Server。禁止：搶票邏輯、import `nodriver_tixcraft`。僅允許 `import util`。
+- **`settings.py`** — 設定 CRUD 與 Tornado Web Server。禁止：搶票邏輯、import `nodriver_tixcraft`。專案模組僅允許 `import util` 與 `import ocr_engine`。
+- **`ocr_engine.py`** — 驗證碼 OCR 引擎：載入內建模型（`ocr_models/`）與自訓練模型、影像前處理、CTC 解碼。只依賴 onnxruntime、Pillow、numpy。禁止：import 任何專案模組、平台邏輯、讀取設定。
 
 ---
 
 ## 2. 依賴方向（嚴格 DAG）
 
 ```
-nodriver_tixcraft  -->  nodriver_common, platforms/*, util, settings
-platforms/*        -->  nodriver_common, util
-nodriver_common    -->  util, settings
-settings           -->  util
+nodriver_tixcraft  -->  nodriver_common, platforms/*, util, settings, ocr_engine
+platforms/*        -->  nodriver_common, util, ocr_engine
+nodriver_common    -->  util, settings, ocr_engine
+settings           -->  util, ocr_engine
 util               -->  (無專案內部匯入)
+ocr_engine         -->  (無專案內部匯入)
 ```
 
 禁止反向依賴。`platforms/*` 之間禁止互相 import。
@@ -145,6 +147,7 @@ async def nodriver_xxx_main(tab, url, config_dict):
 
 **程式碼安全**：
 
+- 判斷網址屬於哪個平台，一律用 `util.is_site_url(url, "網域")`（比對主機名稱），不要用 `"網域" in url`，否則 `kktix.com.example.net` 這類假網域也會相符，帳號密碼可能填進假網站
 - 禁止 `shell=True` 搭配使用者衍生字串；禁止對 `settings.json`、網路回應、DOM 資料動態求值
 - `CLOUDFLARE_ENABLE_EXPERT_MODE` 預設 `False` — `--no-sandbox` 與 `--disable-web-security` 僅限受控環境
 - 網路封鎖清單不得封鎖 HTTPS 憑證驗證端點或平台付款腳本

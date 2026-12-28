@@ -54,14 +54,16 @@
                           架構與已知限制
 ================================================================================
 
-本版本僅提供 Apple Silicon（M 系列）建置，需要 macOS 13 Ventura 以上。
-Intel Mac 不在支援範圍，請改用原始碼自行打包，方式見專案的 guide/macos.md。
+本版本僅提供 Apple Silicon（M 系列）建置，需要 macOS 14 Sonoma 以上。
+Intel Mac 不在支援範圍，也無法自行打包：驗證碼辨識用的 onnxruntime 已不提供
+Intel Mac 的安裝套件。
 
 已知限制：
 
   - 驗證碼自動辨識（OCR）已在 Apple Silicon 上實測通過。若個別活動辨識失敗，
     可改用手動輸入驗證碼。
-  - 音效通知在 macOS 上可能不會發出聲音；Discord / Telegram 通知不受影響。
+  - 音效通知改由 macOS 內建的 afplay 播放，尚未在實機確認，可能不會發出聲音；
+    Discord / Telegram 通知不受影響。
   - 程式會在需要時自動下載 Chrome for Testing，首次啟動可能較久。
 
 回報問題：https://github.com/bouob/tickets_hunter/issues

@@ -64,7 +64,7 @@ echo [1.1] Checking Python installation...
 python --version >nul 2>&1
 if %errorlevel% neq 0 (
     echo [ERROR] Python is not installed or not in PATH
-    echo Please install Python 3.11 from https://www.python.org/
+    echo Please install Python 3.14 from https://www.python.org/
     goto :error_exit
 )
 for /f "tokens=2" %%v in ('python --version 2^>^&1') do set PYTHON_VERSION=%%v
@@ -121,7 +121,7 @@ echo [OK] PyInstaller installed
 echo.
 
 echo [2.3] Verifying core packages...
-python -c "import ddddocr; import zendriver; import tornado; print('[OK] All core packages verified')"
+python -c "import onnxruntime; import zendriver; import tornado; print('[OK] All core packages verified')"
 if %errorlevel% neq 0 (
     echo [ERROR] Core packages verification failed
     goto :error_exit
@@ -204,7 +204,7 @@ xcopy /E /I /Y src\assets dist\tickets_hunter\assets >nul 2>&1
 echo   Copying www/ from src...
 xcopy /E /I /Y src\www dist\tickets_hunter\www >nul 2>&1
 REM settings.json excluded - program generates it automatically
-REM ddddocr data files are automatically collected by PyInstaller via collect_data_files()
+REM Builtin OCR models (src\ocr_models) are bundled by the spec files' datas entry
 echo   Copying documentation...
 copy build_scripts\README_Release.txt dist\tickets_hunter\ >nul 2>&1
 if exist "CHANGELOG.md" copy CHANGELOG.md dist\tickets_hunter\ >nul 2>&1
@@ -282,32 +282,32 @@ if exist "%TEST_DIR%\_internal" (
 )
 echo.
 
-REM Test 3: python310.dll exists
-echo Test 3/12: Checking python310.dll...
+REM Test 3: python314.dll exists
+echo Test 3/12: Checking python314.dll...
 set /a TEST_COUNT+=1
-if exist "%TEST_DIR%\_internal\python310.dll" (
-    echo [PASS] python310.dll exists
+if exist "%TEST_DIR%\_internal\python314.dll" (
+    echo [PASS] python314.dll exists
     set /a TEST_PASSED+=1
-    set "TEST_RESULTS=!TEST_RESULTS![PASS] Test 3: python310.dll exists%LF%"
+    set "TEST_RESULTS=!TEST_RESULTS![PASS] Test 3: python314.dll exists%LF%"
 ) else (
-    echo [FAIL] python310.dll missing
+    echo [FAIL] python314.dll missing
     set /a TEST_FAILED+=1
-    set "TEST_RESULTS=!TEST_RESULTS![FAIL] Test 3: python310.dll missing%LF%"
+    set "TEST_RESULTS=!TEST_RESULTS![FAIL] Test 3: python314.dll missing%LF%"
 )
 echo.
 
 REM Test 4-5: Core modules exist
-echo Test 4/12: Checking ddddocr module...
+echo Test 4/12: Checking builtin OCR models...
 set /a TEST_COUNT+=1
-dir "%TEST_DIR%\_internal" | findstr /I "ddddocr" >nul
+dir "%TEST_DIR%\_internal" | findstr /I "ocr_models" >nul
 if %errorlevel% equ 0 (
-    echo [PASS] ddddocr module found
+    echo [PASS] builtin OCR models found
     set /a TEST_PASSED+=1
-    set "TEST_RESULTS=!TEST_RESULTS![PASS] Test 4: ddddocr exists%LF%"
+    set "TEST_RESULTS=!TEST_RESULTS![PASS] Test 4: builtin OCR models exist%LF%"
 ) else (
-    echo [FAIL] ddddocr module missing
+    echo [FAIL] builtin OCR models missing
     set /a TEST_FAILED+=1
-    set "TEST_RESULTS=!TEST_RESULTS![FAIL] Test 4: ddddocr missing%LF%"
+    set "TEST_RESULTS=!TEST_RESULTS![FAIL] Test 4: builtin OCR models missing%LF%"
 )
 echo.
 

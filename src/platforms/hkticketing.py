@@ -17,6 +17,8 @@ from zendriver.core.keys import SpecialKeys
 
 import util
 from nodriver_common import (
+    find_row_by_keyword,
+    is_page_reload_enabled,
     nodriver_check_modal_dialog_popup,
     play_sound_while_ordering,
     send_discord_notification,
@@ -533,6 +535,7 @@ async def nodriver_hkticketing_date_assign(tab, config_dict):
                 is_page_ready = False
             else:
                 formated_area_list = []
+                row_texts = []
                 # Filter list
                 for row in area_list:
                     row_text = ""
@@ -555,6 +558,7 @@ async def nodriver_hkticketing_date_assign(tab, config_dict):
 
                     if len(row_text) > 0:
                         formated_area_list.append(row)
+                        row_texts.append(util.format_keyword_string(row_text))
 
         if formated_area_list:
             area_list_count = len(formated_area_list)
@@ -566,11 +570,9 @@ async def nodriver_hkticketing_date_assign(tab, config_dict):
                 else:
                     debug.log("[HKTICKETING DATE] start to match keyword:", date_keyword)
 
-                    matched_blocks = util.get_matched_blocks_by_keyword(config_dict, auto_select_mode, date_keyword, formated_area_list)
-
-                    if debug.enabled:
-                        if matched_blocks:
-                            debug.log("[HKTICKETING DATE] after match keyword, found count:", len(matched_blocks))
+                    matched_index = find_row_by_keyword(date_keyword, row_texts, debug, "[HKTICKETING DATE KEYWORD]")
+                    if matched_index is not None:
+                        matched_blocks = [formated_area_list[matched_index]]
             else:
                 debug.log("[HKTICKETING DATE] not found date-time-position")
         else:
@@ -670,7 +672,7 @@ async def nodriver_hkticketing_date_auto_select(tab, config_dict, fail_list):
     # Auto reload if page not ready
     if not is_page_ready:
         auto_reload_coming_soon_page = config_dict["tixcraft"].get("auto_reload_coming_soon_page", False)
-        if auto_reload_coming_soon_page:
+        if auto_reload_coming_soon_page and is_page_reload_enabled(config_dict, debug, "HKTICKETING DATE"):
             debug.log("[HKTICKETING DATE] Page not ready, reloading...")
 
             reload_interval = util.get_reload_interval(config_dict)
@@ -2370,7 +2372,7 @@ async def nodriver_hkticketing_performance(tab, config_dict, domain_name):
         await asyncio.sleep(0.1)
 
         # Select delivery option (not for Galaxy Macau)
-        if 'galaxymacau.com' not in domain_name:
+        if not util.is_site_url(domain_name, 'galaxymacau.com'):
             await nodriver_hkticketing_ticket_delivery_option(tab, config_dict)
             await asyncio.sleep(0.1)
 
@@ -2599,11 +2601,16 @@ async def nodriver_hkticketing_main(tab, url, config_dict):
 
     debug = util.create_debug_logger(config_dict)
 
+    if '#/generateSeat' not in url:
+        # Left checkout: the next order alerts again.
+        _state["played_sound_order"] = False
+        _state["shown_checkout_message"] = False
+
     # Type02 waiting room: the site polls the queue and redirects to selectTicket
     # by itself. Any reload or navigation sends /api/waitingRoom/quit and loses
     # the queue position, so return before the redirect / refresh / iframe
     # handlers below get a chance to touch the page.
-    if 'hkt.hkticketing.com' in url and CONST_HKTICKETING_TYPE02_WAITINGROOM_ROUTE in url:
+    if util.is_site_url(url, 'hkt.hkticketing.com') and CONST_HKTICKETING_TYPE02_WAITINGROOM_ROUTE in url:
         if _state.get("waitingroom_url") != url:
             _state["waitingroom_url"] = url
             debug.log("[HKTICKETING TYPE02] Waiting room detected, staying idle until the site redirects")
@@ -2636,7 +2643,7 @@ async def nodriver_hkticketing_main(tab, url, config_dict):
     #   - Confirm page: hkt.hkticketing.com/hant/#/confirmOrder?eventIds=xxx
     #   - Checkout page: hkt.hkticketing.com/hant/#/generateSeat/{orderId} (success!)
     # ==========================================================================
-    is_type02_site = 'hkt.hkticketing.com' in url
+    is_type02_site = util.is_site_url(url, 'hkt.hkticketing.com')
 
     # Check for traffic overload page and auto-refresh (applies to all Type02 pages)
     if is_type02_site:
@@ -2670,7 +2677,7 @@ async def nodriver_hkticketing_main(tab, url, config_dict):
 
             # Redirect to homepage after successful login
             homepage = config_dict.get("homepage", "").strip()
-            if homepage and 'hkt.hkticketing.com' in homepage:
+            if homepage and util.is_site_url(homepage, 'hkt.hkticketing.com'):
                 await tab.get(homepage)
                 debug.log(f"[HKTICKETING TYPE02] Redirecting to: {homepage}")
             else:
@@ -2759,10 +2766,11 @@ async def nodriver_hkticketing_main(tab, url, config_dict):
 
     # Login page
     is_hkticketing_sign_in_page = False
-    if 'hkticketing.com/Secure/ShowLogin.aspx' in url:
-        is_hkticketing_sign_in_page = True
-    if 'hkticketing.com/Membership/Login.aspx' in url:
-        is_hkticketing_sign_in_page = True
+    if util.is_site_url(url, 'hkticketing.com'):
+        if 'hkticketing.com/Secure/ShowLogin.aspx' in url:
+            is_hkticketing_sign_in_page = True
+        if 'hkticketing.com/Membership/Login.aspx' in url:
+            is_hkticketing_sign_in_page = True
 
     if is_hkticketing_sign_in_page:
         hkticketing_account = config_dict["accounts"]["hkticketing_account"].strip()
@@ -2778,7 +2786,7 @@ async def nodriver_hkticketing_main(tab, url, config_dict):
                     homepage = config_dict.get("homepage", "").strip()
 
                     # If on default page after login, redirect to homepage
-                    if homepage and 'hkticketing.com' in homepage:
+                    if homepage and util.is_site_url(homepage, 'hkticketing.com'):
                         # Skip if already on homepage or homepage is default page
                         is_same_page = (homepage in current_url) or (current_url in homepage)
                         is_homepage_default = 'default.aspx' in homepage or homepage.rstrip('/').endswith('hkticketing.com')

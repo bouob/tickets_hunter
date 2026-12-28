@@ -8,7 +8,7 @@
 }
 
 body {
-	margin: 36px;
+	margin: 0;
 	font-family: 'jf-openhuninn', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 	/* Reserve room for the fixed .action-bar so it never covers the last form row */
 	padding-bottom: var(--action-bar-height, 80px);
@@ -247,99 +247,169 @@ textarea {
     background-color: var(--bs-tertiary-bg, #2b3035);
 }
 
-/* --- Sticky Action Bar (fixed to viewport bottom) --- */
-/* 搶票 / 存檔 / 重設 / 結束 pinned to the viewport bottom so scrolling through
-   the long settings form never hides them. z-index stays below Bootstrap's
-   offcanvas (1045) and modal (1055) so overlays still win. */
-.action-bar {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 1030;
-    padding: 0.75rem 36px;
-    background-color: var(--bs-body-bg);
-    border-top: 1px solid var(--bs-border-color);
-    box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.08);
-}
-
-.action-bar-inner {
+/* --- Page header --- */
+.page-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    /* Positioning context for the transient run message below */
-    position: relative;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    margin-bottom: 0.5rem;
+}
+.page-head h1 {
+    margin: 0;
+    font-size: 1.5rem;
+}
+.page-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+}
+.page-tools .form-select {
+    width: auto;
 }
 
-/* The 搶票 status message lives in the same row but must not take part in the
-   centring: it appears for three seconds after the button is pressed, and in
-   normal flow it would shove the four buttons left and let them snap back when
-   it clears. Overlaying it on the right keeps the buttons on the centre line at
-   all times. */
-.action-bar-inner #run_btn_pressed_message {
-    position: absolute;
-    right: 0;
-    top: 50%;
-    transform: translateY(-50%);
-    max-width: 30%;
-    text-align: right;
-}
-
-/* Below md there is no room to overlay the message beside the buttons, so it
-   returns to the flow on its own centred line. */
-@media (max-width: 767.98px) {
-    .action-bar-inner #run_btn_pressed_message {
-        position: static;
-        transform: none;
-        flex-basis: 100%;
-        max-width: none;
-        text-align: center;
-    }
-}
-
-[data-bs-theme="dark"] .action-bar {
-    box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.4);
-}
-
-/* --- Sticky Header (profile bar + tab nav, pinned to viewport top) --- */
-/* Instance profile bar + tab nav pinned to the viewport top, so switching
-   profiles or tabs never requires scrolling back up. Sits below the
-   .action-bar (1030) and Bootstrap's offcanvas (1045) / modal (1055). */
+/* --- Sticky header (profile bar + tab nav) --- */
 .sticky-header {
     position: sticky;
     top: 0;
     z-index: 1020;
-    padding-top: 0.75rem;
-    /* Restores the gap the old .row wrapper provided, so the first form row
-       does not sit flush against the tab strip. */
-    padding-bottom: 0.5rem;
+    margin-bottom: 1.5rem;
+    padding-top: 0.5rem;
     background-color: var(--bs-body-bg);
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+    border-bottom: 1px solid var(--bs-border-color);
 }
-
-/* The tab nav's own bottom border doubles as the header's edge */
 .sticky-header #myTab {
-    margin-bottom: 0;
+    margin-bottom: -1px;
+    border-bottom: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    white-space: nowrap;
+}
+html {
+    scrollbar-gutter: stable;
+    /* Keep a focused field clear of both pinned bars. */
+    scroll-padding-block: 8rem 6rem;
 }
 
-[data-bs-theme="dark"] .sticky-header {
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+/* --- Form rhythm --- */
+.form-section {
+    margin: 2.5rem 0 1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--bs-border-color);
+    font-size: 1.125rem;
+}
+.tab-pane .form-section:first-child {
+    margin-top: 0;
+}
+/* A switch reads on the same line as its label. */
+.row > [class*="col-"] > .form-switch:first-child {
+    padding-top: calc(0.375rem + 1px);
+}
+@media (min-width: 768px) {
+    .row > .col-form-label.col-sm-2 {
+        width: 14rem;
+    }
+    .row > .col-form-label.col-sm-2 + [class*="col-"] {
+        flex: 0 1 40rem;
+        width: auto;
+    }
+}
+/* The bundled font has one weight: synthetic bold smears at small sizes. */
+.badge,
+.table th {
+    font-weight: 400;
 }
 
-/* Narrow viewports: match the tighter gutter and allow the buttons to wrap */
+/* --- Contrast: colours that miss 4.5:1 with Bootstrap's defaults --- */
+.bmc-button {
+    --bs-btn-bg: #0f7a5c;
+    --bs-btn-border-color: #0f7a5c;
+    --bs-btn-hover-bg: #0c664d;
+    --bs-btn-hover-border-color: #0c664d;
+    --bs-btn-active-bg: #0a5641;
+    --bs-btn-active-border-color: #0a5641;
+}
+[data-bs-theme="dark"] .bmc-button {
+    --bs-btn-color: #052c36;
+    --bs-btn-hover-color: #052c36;
+    --bs-btn-active-color: #052c36;
+}
+.bd-callout-warning code {
+    color: inherit;
+}
+[data-bs-theme="dark"] .text-success { color: #75b798 !important; }
+[data-bs-theme="dark"] .text-danger  { color: #ea868f !important; }
+[data-bs-theme="dark"] .btn-outline-primary   { --bs-btn-color: #6ea8fe; --bs-btn-border-color: #6ea8fe; }
+[data-bs-theme="dark"] .btn-outline-success   { --bs-btn-color: #75b798; --bs-btn-border-color: #75b798; }
+[data-bs-theme="dark"] .btn-outline-danger    { --bs-btn-color: #ea868f; --bs-btn-border-color: #ea868f; }
+[data-bs-theme="dark"] .btn-outline-secondary { --bs-btn-color: #adb5bd; --bs-btn-border-color: #6c757d; }
+[data-bs-theme="dark"] ::placeholder,
+[data-bs-theme="dark"] #maxbot_version {
+    color: #9aa2aa !important;
+}
+
+/* --- Action bar (fixed to viewport bottom) --- */
+/* Rare and destructive actions sit left, the two daily ones right.
+   z-index stays below Bootstrap's offcanvas (1045) and modal (1055). */
+.action-bar {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 1030;
+    padding: 0.75rem 0;
+    background-color: var(--bs-body-bg);
+    border-top: 1px solid var(--bs-border-color);
+}
+.action-bar-inner {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-inline: auto;
+}
+.action-status {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 0.5rem;
+    text-align: right;
+}
+#run_btn {
+    min-width: 7rem;
+}
+#save_btn.is-dirty {
+    color: #fff;
+    background-color: var(--bs-success);
+    border-color: var(--bs-success);
+}
+
 @media (max-width: 575.98px) {
-    .action-bar {
-        padding-left: 1rem;
-        padding-right: 1rem;
+    .action-bar-inner {
+        flex-wrap: wrap;
+    }
+    .action-status {
+        order: -1;
+        flex-basis: 100%;
+        text-align: center;
+    }
+    .action-status:empty {
+        display: none;
+    }
+    #save_btn {
+        margin-left: auto;
+    }
+    #run_btn {
+        min-width: 0;
     }
     body {
         --action-bar-height: 124px;
     }
+    .btn:not(.disappear),
+    .nav-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 2.75rem;
+    }
 }
-
-/* 存檔 uses Bootstrap's btn-success (see settings.html) rather than a custom
-   lighter blue. Bootstrap tunes $primary to land exactly on the WCAG AA 4.5:1
-   floor against white, so any lighter blue drops below it -- which would have
-   left the most-used button the only unreadable one. */

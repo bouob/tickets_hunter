@@ -8,15 +8,11 @@
 
 import os
 import sys
-from PyInstaller.utils.hooks import collect_data_files
 
 block_cipher = None
 
 # Get the project root directory (parent of build_scripts)
 project_root = os.path.abspath(os.path.join(SPECPATH, '..'))
-
-# Collect ddddocr data files (including .onnx models)
-ddddocr_datas = collect_data_files('ddddocr')
 
 a = Analysis(
     [os.path.join(project_root, 'src', 'nodriver_tixcraft.py')],
@@ -27,10 +23,13 @@ a = Analysis(
         (os.path.join(project_root, 'src', 'www'), 'www'),
         # settings.json excluded - program generates it automatically
         # chrome-win64/ excluded - auto-downloaded at runtime if needed
-    ] + ddddocr_datas,
+        # Builtin OCR models: ocr_engine.py reads them from beside itself, so
+        # they must land in _internal/ocr_models (one copy for both programs).
+        (os.path.join(project_root, 'src', 'ocr_models'), 'ocr_models'),
+    ],
     hiddenimports=[
         # Core dependencies
-        'ddddocr',
+        'ocr_engine',
         'onnxruntime',
         'onnxruntime.capi.onnxruntime_pybind11_state',
         'zendriver',
@@ -59,14 +58,12 @@ a = Analysis(
         # Image processing
         'PIL',
         'PIL.Image',
-        'cv2',
         'numpy',
         # Network
         'urllib3',
         'certifi',
         'cryptography',
         # Others
-        'playsound',
         'pyperclip',
         'tornado',
     ],

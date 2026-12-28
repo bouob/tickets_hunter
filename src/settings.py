@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+import math
 import os
 import platform
 import re
@@ -13,9 +14,12 @@ import threading
 import time
 import webbrowser
 from datetime import datetime
+from urllib.parse import urlsplit
 
 import tornado
 from tornado.web import Application
+from tornado.web import ErrorHandler
+from tornado.web import RedirectHandler
 from tornado.web import StaticFileHandler
 
 import requests
@@ -39,15 +43,15 @@ from typing import (
 )
 
 try:
-    import ddddocr
+    import ocr_engine
 except Exception as exc:
-    print(f"[WARNING] ddddocr module not available: {exc}")
+    print(f"[WARNING] OCR engine not available: {exc}")
     print("[WARNING] OCR captcha auto-solve will be disabled.")
 
 # Get script directory for resource paths
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-CONST_APP_VERSION = "TicketsHunter (2026.12.05)"
+CONST_APP_VERSION = "TicketsHunter (2026.12.28)"
 
 CONST_MAXBOT_ANSWER_ONLINE_FILE = "MAXBOT_ONLINE_ANSWER.txt"
 CONST_MAXBOT_CONFIG_FILE = "settings.json"
@@ -349,6 +353,26 @@ def get_instance_status(profile_name):
         "last_url": read_last_url_from_file(profile_name),
     }
 
+def normalize_reload_interval(advanced):
+    """Make auto_reload_page_interval a finite number, in place.
+
+    The platforms compare it with 0 and multiply it, so null or text would end
+    the bot. Anything that is not a number means "reload disabled" (0), as in
+    nodriver_common.is_page_reload_enabled. A missing key stays missing.
+    """
+    key = "auto_reload_page_interval"
+    if key not in advanced:
+        return
+    value = advanced[key]
+    try:
+        # float(True) is 1.0, but a bool is not an interval.
+        seconds = 0.0 if isinstance(value, bool) else float(value)
+    except (TypeError, ValueError, OverflowError):
+        seconds = 0.0
+    if not math.isfinite(seconds):
+        seconds = 0.0
+    advanced[key] = int(seconds) if seconds.is_integer() else seconds
+
 def migrate_config(config_dict):
     """Migrate old config structure to new structure."""
     if config_dict is None:
@@ -394,6 +418,8 @@ def migrate_config(config_dict):
                 for key, value in default[section].items():
                     if key not in config_dict[section]:
                         config_dict[section][key] = value
+
+    normalize_reload_interval(config_dict["advanced"])
 
     # Top-level scalar fields (auto-fill any missing non-section keys)
     dict_sections = {k for k, v in default.items() if isinstance(v, dict)}
@@ -609,7 +635,7 @@ class VersionHandler(tornado.web.RequestHandler):
         self.write({"version":self.application.version})
 
 class ShutdownHandler(tornado.web.RequestHandler):
-    def get(self):
+    def post(self):
         global GLOBAL_SERVER_SHUTDOWN
         GLOBAL_SERVER_SHUTDOWN = True
         self.write({"showdown": GLOBAL_SERVER_SHUTDOWN})
@@ -635,7 +661,7 @@ class InstancesHandler(tornado.web.RequestHandler):
         self.write({"instances": instances})
 
 class PauseHandler(tornado.web.RequestHandler):
-    def get(self):
+    def post(self):
         profile_name = self.get_query_argument("profile", "")
         if profile_name and not is_valid_profile_name(profile_name):
             self.set_status(400)
@@ -645,7 +671,7 @@ class PauseHandler(tornado.web.RequestHandler):
         self.write({"pause": True})
 
 class ResumeHandler(tornado.web.RequestHandler):
-    def get(self):
+    def post(self):
         profile_name = self.get_query_argument("profile", "")
         if profile_name and not is_valid_profile_name(profile_name):
             self.set_status(400)
@@ -655,7 +681,7 @@ class ResumeHandler(tornado.web.RequestHandler):
         self.write({"resume": True})
 
 class StopHandler(tornado.web.RequestHandler):
-    def get(self):
+    def post(self):
         profile_name = self.get_query_argument("profile", "")
         if profile_name and not is_valid_profile_name(profile_name):
             self.set_status(400)
@@ -665,7 +691,7 @@ class StopHandler(tornado.web.RequestHandler):
         self.write({"stop": True})
 
 class RunHandler(tornado.web.RequestHandler):
-    def get(self):
+    def post(self):
         profile_name = self.get_query_argument("profile", "")
         if profile_name and not is_valid_profile_name(profile_name):
             self.set_status(400)
@@ -701,7 +727,7 @@ class LoadJsonHandler(tornado.web.RequestHandler):
         self.write(config_dict)
 
 class ResetJsonHandler(tornado.web.RequestHandler):
-    def get(self):
+    def post(self):
         # Reset only applies to the default profile; named profiles are
         # managed via /profiles (delete and recreate instead).
         profile_name = self.get_query_argument("profile", "")
@@ -752,7 +778,7 @@ class SaveJsonHandler(tornado.web.RequestHandler):
                     config_dict["advanced"]["reset_browser_interval"] = 20
 
             # due to cloudflare.
-            if ".cityline.com" in config_dict["homepage"]:
+            if util.is_site_url(config_dict["homepage"], 'cityline.com', 'cityline.com.hk'):
                 config_dict["webdriver_type"] = CONST_WEBDRIVER_TYPE_NODRIVER
 
             util.save_json(config_dict, config_filepath)
@@ -832,10 +858,6 @@ class ProfilesHandler(tornado.web.RequestHandler):
 
 class SendkeyHandler(tornado.web.RequestHandler):
     def post(self):
-        self.set_header("Access-Control-Allow-Origin", "*")
-        self.set_header("Access-Control-Allow-Headers", "x-requested-with")
-        self.set_header('Access-Control-Allow-Methods', 'POST, GET, OPTIONS')
-
         _body = None
         is_pass_check = True
         errorMessage = ""
@@ -853,7 +875,8 @@ class SendkeyHandler(tornado.web.RequestHandler):
 
         if is_pass_check:
             app_root = util.get_app_root()
-            if "token" in _body:
+            # The token becomes a file name, so it must not carry a path.
+            if re.fullmatch(r"[A-Za-z0-9_-]+", str(_body.get("token", ""))):
                 tmp_file = _body["token"] + ".tmp"
                 config_filepath = os.path.join(app_root, tmp_file)
                 util.save_json(_body, config_filepath)
@@ -987,10 +1010,6 @@ class OcrHandler(tornado.web.RequestHandler):
         self.write({"answer": "1234"})
 
     def post(self):
-        self.set_header("Access-Control-Allow-Origin", "*")
-        self.set_header("Access-Control-Allow-Headers", "x-requested-with")
-        self.set_header('Access-Control-Allow-Methods', 'POST, GET, OPTIONS')
-
         _body = None
         is_pass_check = True
         errorMessage = ""
@@ -1060,15 +1079,48 @@ class QueryHandler(tornado.web.RequestHandler):
         #print("answer_text_output:", answer_text_output)
         self.write(answer_text_output)
 
+class LocalOnlyApplication(Application):
+    """Refuse requests that did not come from this computer's own settings page.
+
+    The API returns saved passwords and cookies and can start or stop the bot,
+    without a login. The loopback bind keeps other machines out; this check
+    keeps out web pages open in the user's browser (DNS rebinding, and a link
+    or image pointing at /reset). Opening a page from a link is still allowed.
+    """
+    ALLOWED_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+    def is_allowed(self, request):
+        if urlsplit("//" + request.host).hostname not in self.ALLOWED_HOSTS:
+            return False
+        if request.headers.get("Sec-Fetch-Site") not in ("cross-site", "same-site"):
+            return True
+        return (request.headers.get("Sec-Fetch-Mode") == "navigate"
+                and request.path in ("/", "/settings.html"))
+
+    def find_handler(self, request, **kwargs):
+        if not self.is_allowed(request):
+            return self.get_handler_delegate(request, ErrorHandler, {"status_code": 403})
+        return super().find_handler(request, **kwargs)
+
+
+def listen_on_loopback(app, port):
+    """Listen on 127.0.0.1, and on ::1 when IPv6 is available ("localhost")."""
+    app.listen(port, address="127.0.0.1")
+    try:
+        app.listen(port, address="::1")
+    except OSError:
+        pass
+
+
 async def main_server():
     ocr = None
     try:
-        ocr = ddddocr.DdddOcr(show_ad=False, beta=True)
+        ocr = ocr_engine.CaptchaOcr(beta=True)
     except Exception as exc:
         print(exc)
         pass
 
-    app = Application([
+    app = LocalOnlyApplication([
         ("/version", VersionHandler),
         ("/shutdown", ShutdownHandler),
         ("/sendkey", SendkeyHandler),
@@ -1092,6 +1144,8 @@ async def main_server():
         ("/ocr", OcrHandler),
         ("/query", QueryHandler),
         ("/question", QuestionHandler),
+        # The guides give the address without a page name.
+        ("/", RedirectHandler, {"url": "/settings.html", "permanent": False}),
         ('/(.*)', NoCacheStaticFileHandler, {"path": os.path.join(SCRIPT_DIR, 'www')}),
     ])
     app.ocr = ocr;
@@ -1106,7 +1160,7 @@ async def main_server():
         print(f"[WARNING] Invalid server_port: {server_port}, using default: {CONST_SERVER_PORT}")
         server_port = CONST_SERVER_PORT
 
-    app.listen(server_port)
+    listen_on_loopback(app, server_port)
     print("server running on port:", server_port)
 
     url = "http://127.0.0.1:" + str(server_port) + "/settings.html"

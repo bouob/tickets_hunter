@@ -3,6 +3,7 @@
 <head>
   <title>Tickets Hunter - 多平台搶票自動化系統</title>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
@@ -10,7 +11,7 @@
   <link href="dist/bootstrap/bootstrap.min.css" rel="stylesheet" />
   <script src="dist/bootstrap/bootstrap.min.js"></script>
   <script src="dist/jquery.min.js"></script>
-  <link rel="stylesheet" type="text/css" href="css/settings.css?v=2026120513" />
+  <link rel="stylesheet" type="text/css" href="css/settings.css?v=2026122801" />
   <link rel="icon" href="/favicon-32x32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="/favicon-16x16.png" sizes="16x16" type="image/png">
   <link rel="icon" href="/favicon.ico">
@@ -94,7 +95,22 @@
 <body>
   <div class="container py-4">
   <div id="message"></div>
-  <h2 id="page_title">Tickets Hunter <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" fill="currentColor" class="bi bi-ticket-perforated" viewBox="0 0 16 16" style="vertical-align: -0.125em;"><path d="M4 4.85v.9h1v-.9zm7 0v.9h1v-.9zm-7 1.8v.9h1v-.9zm7 0v.9h1v-.9zm-7 1.8v.9h1v-.9zm7 0v.9h1v-.9zm-7 1.8v.9h1v-.9zm7 0v.9h1v-.9z"/><path d="M1.5 3A1.5 1.5 0 0 0 0 4.5V6a.5.5 0 0 0 .5.5 1.5 1.5 0 1 1 0 3 .5.5 0 0 0-.5.5v1.5A1.5 1.5 0 0 0 1.5 13h13a1.5 1.5 0 0 0 1.5-1.5V10a.5.5 0 0 0-.5-.5 1.5 1.5 0 0 1 0-3A.5.5 0 0 0 16 6V4.5A1.5 1.5 0 0 0 14.5 3zM1 4.5a.5.5 0 0 1 .5-.5h13a.5.5 0 0 1 .5.5v1.05a2.5 2.5 0 0 0 0 4.9v1.05a.5.5 0 0 1-.5.5h-13a.5.5 0 0 1-.5-.5v-1.05a2.5 2.5 0 0 0 0-4.9z"/></svg> - 多平台搶票自動化系統</h2>
+  <div class="page-head">
+    <h1 id="page_title">Tickets Hunter <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" fill="currentColor" class="bi bi-ticket-perforated" viewBox="0 0 16 16" style="vertical-align: -0.125em;"><path d="M4 4.85v.9h1v-.9zm7 0v.9h1v-.9zm-7 1.8v.9h1v-.9zm7 0v.9h1v-.9zm-7 1.8v.9h1v-.9zm7 0v.9h1v-.9zm-7 1.8v.9h1v-.9zm7 0v.9h1v-.9z"/><path d="M1.5 3A1.5 1.5 0 0 0 0 4.5V6a.5.5 0 0 0 .5.5 1.5 1.5 0 1 1 0 3 .5.5 0 0 0-.5.5v1.5A1.5 1.5 0 0 0 1.5 13h13a1.5 1.5 0 0 0 1.5-1.5V10a.5.5 0 0 0-.5-.5 1.5 1.5 0 0 1 0-3A.5.5 0 0 0 16 6V4.5A1.5 1.5 0 0 0 14.5 3zM1 4.5a.5.5 0 0 1 .5-.5h13a.5.5 0 0 1 .5.5v1.05a2.5 2.5 0 0 0 0 4.9v1.05a.5.5 0 0 1-.5.5h-13a.5.5 0 0 1-.5-.5v-1.05a2.5 2.5 0 0 0 0-4.9z"/></svg> - 多平台搶票自動化系統</h1>
+    <div class="page-tools">
+      <a href="https://discord.gg/GCE5s6W6dV" target="_blank" class="btn btn-sm btn-outline-secondary">Discord 社群</a>
+      <a href="https://github.com/bouob/tickets_hunter/issues" target="_blank" class="btn btn-sm btn-outline-secondary">回報問題</a>
+      <label for="language_selector" class="visually-hidden">語言</label>
+      <select id="language_selector" class="form-select form-select-sm">
+        <option value="zh-TW">繁體中文</option>
+        <option value="en">English</option>
+      </select>
+      <div class="form-check form-switch mb-0">
+        <input class="form-check-input" type="checkbox" id="dark_mode_toggle">
+        <label class="form-check-label" for="dark_mode_toggle">深色模式</label>
+      </div>
+    </div>
+  </div>
   <!-- Sticky header: profile bar + tab nav stay visible while scrolling the long form -->
   <div class="sticky-header" id="sticky_header">
   <!-- Instance profile bar: one pill per profile (= one bot instance config) -->
@@ -129,32 +145,6 @@
       <li class="nav-item" role="presentation">
         <button class="nav-link" id="runtime-tab" data-bs-toggle="tab" data-bs-target="#runtime-tab-pane" type="button" role="tab" aria-controls="runtime-tab-pane" aria-selected="false">執行階段</button>
       </li>
-
-      <li class="nav-item ms-auto d-flex align-items-center" role="presentation">
-        <a href="https://discord.gg/GCE5s6W6dV" target="_blank" class="btn btn-sm btn-outline-primary me-2">
-          Discord 社群
-        </a>
-        <a href="https://github.com/bouob/tickets_hunter/issues" target="_blank" class="btn btn-sm btn-outline-warning">
-          回報問題
-        </a>
-      </li>
-
-      <li class="nav-item ms-3 d-flex align-items-center" role="presentation">
-        <label for="language_selector" class="form-label mb-0 me-2">語言</label>
-        <select id="language_selector" class="form-select form-select-sm" style="width: auto;">
-          <option value="zh-TW">繁體中文</option>
-          <option value="en">English</option>
-        </select>
-      </li>
-
-      <li class="nav-item ms-3 d-flex align-items-center" role="presentation">
-        <div class="form-check form-switch mb-0">
-          <input class="form-check-input" type="checkbox" id="dark_mode_toggle">
-          <label class="form-check-label" for="dark_mode_toggle">
-            Dark Mode
-          </label>
-        </div>
-      </li>
     </ul>
   </div>
 
@@ -165,38 +155,7 @@
 
 <!-- 版本資訊 -->
 <div class="alert alert-info" role="alert">
-  <p class="mb-0"><strong>版本</strong>：Tickets Hunter (2026.12.05) | <strong>技術支援</strong>：Claude Code AI 輔助開發</p>
-</div>
-
-<!-- 開發狀態提示（可展開） -->
-<div class="accordion mb-3" id="devStatusAccordion">
-  <div class="accordion-item border-warning">
-    <h2 class="accordion-header" id="devStatusHeading">
-      <button class="accordion-button collapsed bg-warning bg-opacity-10" type="button" data-bs-toggle="collapse" data-bs-target="#devStatusCollapse" aria-expanded="false" aria-controls="devStatusCollapse">
-        <span class="badge bg-warning text-dark me-2">開發中</span>
-        <strong>快速開發階段提醒</strong>
-      </button>
-    </h2>
-    <div id="devStatusCollapse" class="accordion-collapse collapse" aria-labelledby="devStatusHeading" data-bs-parent="#devStatusAccordion">
-      <div class="accordion-body bg-warning bg-opacity-10">
-        <p>
-          <strong>目前專案正處於快速開發階段</strong>，新功能持續加入，可能會遇到一些 Bug 或不穩定的情況。
-        </p>
-        <hr>
-        <p class="mb-0">
-          如果您在使用過程中遇到任何問題，請協助我們：
-        </p>
-        <ul class="mb-2">
-          <li>記錄下發生問題的具體步驟（例如：選擇哪個平台、設定了哪些關鍵字）</li>
-          <li>截圖或複製錯誤訊息</li>
-          <li>加入 <a href="https://discord.gg/GCE5s6W6dV" target="_blank">Discord 社群</a> 即時討論，或前往 <a href="https://github.com/bouob/tickets_hunter/issues" target="_blank">GitHub Issues</a> 回報問題</li>
-        </ul>
-        <p class="mb-0">
-          <small>感謝您的耐心與協助，讓 Tickets Hunter 變得更好！</small>
-        </p>
-      </div>
-    </div>
-  </div>
+  <p class="mb-0"><strong>版本</strong>：Tickets Hunter (2026.12.28) | <strong>技術支援</strong>：LLM 模型輔助開發</p>
 </div>
 
 <hr/>
@@ -206,7 +165,7 @@
 
 <div class="bd-callout bd-callout-warning">
   <strong>台灣地區重要提醒</strong><br/>
-  台灣藝文活動的<strong>文創法第十條</strong>中的「<code>不正方式</code>」由於沒有明確定義，代表的是所有軟體都涉嫌違反。故在此呼籲大家，勿以身試法。
+  台灣藝文活動的<strong>文創法第 10-1 條</strong>中的「<code>不正方式</code>」由於沒有明確定義，代表的是所有軟體都涉嫌違反。故在此呼籲大家，勿以身試法。
 </div>
 
 <p>使用此儲存庫或與之相關的任何程式碼，即表示您同意<a href="https://github.com/bouob/tickets_hunter/blob/main/LEGAL_NOTICE.md" target="_blank">法律聲明</a>。作者不對該儲存庫的使用負責與背書，也不對其他使用者所做的任何副本、分叉、重新上傳或與 Tickets Hunter 相關的任何其他內容負責。 這是作者唯一的帳戶和儲存庫。 為了防止假冒或不負責任的行為，請遵守此儲存庫使用的 GNU GPL 授權。</p>
@@ -246,6 +205,7 @@
 
       <!-- tab 2 -->
       <div class="tab-pane fade" id="home-tab-pane" role="tabpanel" aria-labelledby="home-tab" tabindex="0">
+        <h2 class="form-section" id="sec_event">活動</h2>
         <div class="row mb-3">
           <label for="homepage" class="col-sm-2 col-form-label">網址<span class="help-icon" data-help="homepage" title="售票網站說明" tabindex="0" role="button" aria-label="售票網站 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
@@ -260,10 +220,10 @@
                 </h2>
                 <div id="collapseSites" class="accordion-collapse collapse">
                   <div class="accordion-body">
-                    <h6><strong>台灣地區</strong></h6>
+                    <h3 class="h6"><strong>台灣地區</strong></h3>
                     <div class="mb-3">
                       <button type="button" class="btn btn-outline-primary btn-sm me-2 mb-2" onclick="fillHomepage('https://tixcraft.com')">Tixcraft 拓元售票</button>
-                      <button type="button" class="btn btn-outline-primary btn-sm me-2 mb-2" onclick="fillHomepage('https://www.teamear.com')">添翼 Teamear</button>
+                      <button type="button" class="btn btn-outline-primary btn-sm me-2 mb-2" onclick="fillHomepage('https://teamear.tixcraft.com')">添翼 Teamear</button>
                       <button type="button" class="btn btn-outline-primary btn-sm me-2 mb-2" onclick="fillHomepage('https://www.indievox.com')">Indievox 獨立音樂</button>
                       <button type="button" class="btn btn-outline-primary btn-sm me-2 mb-2" onclick="fillHomepage('https://kktix.com')">KKTIX</button>
                       <button type="button" class="btn btn-outline-primary btn-sm me-2 mb-2" onclick="fillHomepage('https://ticket.ibon.com.tw')">iBon</button>
@@ -281,12 +241,12 @@
                       <button type="button" class="btn btn-outline-primary btn-sm me-2 mb-2" onclick="fillHomepage('https://go.fansi.me')">FANSI GO</button>
                     </div>
 
-                    <h6><strong>海外地區</strong></h6>
+                    <h3 class="h6"><strong>海外地區</strong></h3>
                     <div class="mb-0">
                       <button type="button" class="btn btn-outline-secondary btn-sm me-2 mb-2" onclick="fillHomepage('https://ticket.urbtix.hk')">Urbtix 城市</button>
                       <button type="button" class="btn btn-outline-secondary btn-sm me-2 mb-2" onclick="fillHomepage('https://www.cityline.com')">Cityline 買飛</button>
                       <button type="button" class="btn btn-outline-secondary btn-sm me-2 mb-2" onclick="fillHomepage('https://hotshow.hkticketing.com/')">HKTicketing 快達票</button>
-                      <button type="button" class="btn btn-outline-secondary btn-sm me-2 mb-2" onclick="fillHomepage('https://www.galaxymacau.com')">澳門銀河</button>
+                      <button type="button" class="btn btn-outline-secondary btn-sm me-2 mb-2" onclick="fillHomepage('https://ticketing.galaxymacau.com/')">澳門銀河</button>
                       <button type="button" class="btn btn-outline-secondary btn-sm me-2 mb-2" onclick="fillHomepage('https://www.ticketmaster.sg')">TicketMaster Singapore</button>
                       <button type="button" class="btn btn-outline-secondary btn-sm me-2 mb-2" onclick="fillHomepage('https://www.ticketmaster.ph')">TicketMaster Philippines</button>
                       <button type="button" class="btn btn-outline-secondary btn-sm me-2 mb-2" onclick="fillHomepage('https://www.ticketek.com.au')">Ticketek Australia</button>
@@ -299,6 +259,7 @@
             <script>
             function fillHomepage(url) {
               document.getElementById('homepage').value = url;
+              set_form_dirty(true);
               updatePlatformFields(url);
             }
             </script>
@@ -312,17 +273,11 @@
             <input class="form-check-input" type="checkbox" id="auto_press_next_step_button" />
           </div>
         </div>
-        <div class="row mb-3 disappear" data-under="kktix">
-          <label for="max_dwell_time" class="col-sm-2 col-form-label">KKTIX購票最長停留(秒)<span class="help-icon" data-help="max_dwell_time" title="KKTIX 購票最長停留說明" tabindex="0" role="button" aria-label="KKTIX 購票最長停留 說明"></span></label>
-          <div class="col-sm-10 col-lg-8 col-xl-6">
-            <input class="form-control" id="max_dwell_time" value="" />
-          </div>
-        </div>
 
         <div class="row mb-3">
           <label for="ticket_number" class="col-sm-2 col-form-label">張數<span class="help-icon" data-help="ticket_number" title="張數說明" tabindex="0" role="button" aria-label="張數 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
-            <select id="ticket_number" class="form-select" aria-label="Default select">
+            <select id="ticket_number" class="form-select">
               <option selected="selected">
                 張數
               </option>
@@ -368,22 +323,15 @@
           </div>
         </div>
 
+        <h2 class="form-section" id="sec_date">日期</h2>
         <div class="row mb-3">
           <label for="date_select_mode" class="col-sm-2 col-form-label">日期排序方式<span class="help-icon" data-help="date_select_mode" title="日期排序方式說明" tabindex="0" role="button" aria-label="日期排序方式 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
-            <select id="date_select_mode" class="form-select" aria-label="Default select">
-              <option value="from top to bottom">
-                from top to bottom
-              </option>
-              <option value="from bottom to top">
-                from bottom to top
-              </option>
-              <option value="center">
-                center
-              </option>
-              <option value="random">
-                random
-              </option>
+            <select id="date_select_mode" class="form-select">
+              <option value="from top to bottom">由上到下</option>
+              <option value="from bottom to top">由下到上</option>
+              <option value="center">中間</option>
+              <option value="random">隨機</option>
             </select>
           </div>
         </div>
@@ -425,22 +373,15 @@
             </div>
           </div>
         </div>
+        <h2 class="form-section" id="sec_area">區域</h2>
         <div class="row mb-3">
           <label for="area_select_mode" class="col-sm-2 col-form-label">區域排序方式<span class="help-icon" data-help="area_select_mode" title="區域排序方式說明" tabindex="0" role="button" aria-label="區域排序方式 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
-            <select id="area_select_mode" class="form-select" aria-label="Default select">
-              <option value="from top to bottom">
-                from top to bottom
-              </option>
-              <option value="from bottom to top">
-                from bottom to top
-              </option>
-              <option value="center">
-                center
-              </option>
-              <option value="random">
-                random
-              </option>
+            <select id="area_select_mode" class="form-select">
+              <option value="from top to bottom">由上到下</option>
+              <option value="from bottom to top">由下到上</option>
+              <option value="center">中間</option>
+              <option value="random">隨機</option>
             </select>
           </div>
         </div>
@@ -497,6 +438,7 @@
       <div class="tab-pane fade" id="advanced-tab-pane" role="tabpanel" aria-labelledby="advanced-tab" tabindex="1">
 
 
+        <h2 class="form-section" id="sec_notify">提醒與通知</h2>
         <div class="row mb-3">
           <label class="col-sm-2 col-form-label">有票時播放音效<span class="help-icon" data-help="play_ticket_sound" title="有票時播放音效說明" tabindex="0" role="button" aria-label="有票時播放音效 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
@@ -567,6 +509,7 @@
           </div>
         </div>
 
+        <h2 class="form-section" id="sec_reload">頁面刷新</h2>
         <div class="row mb-3">
           <label for="auto_reload_page_interval" class="col-sm-2 col-form-label">自動刷新頁面間隔(秒)<span class="help-icon" data-help="auto_reload_page_interval" title="自動刷新頁面間隔說明" tabindex="0" role="button" aria-label="自動刷新頁面間隔 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
@@ -589,11 +532,11 @@
               <strong>拓元刷新速度警告：</strong>刷新間隔低於 8 秒可能導致 IP 被暫時封鎖（soft blocked）。建議設定為 8 秒以上，或使用不同網路/裝置分散風險。
               <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
-            <div class="alert alert-warning alert-dismissible fade mt-2" id="tixcraft-reload-disabled-warning" role="alert" style="display: none;">
+            <div class="alert alert-warning alert-dismissible fade mt-2" id="reload-disabled-warning" role="alert" style="display: none;">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-exclamation-triangle-fill me-2" viewBox="0 0 16 16">
                 <path d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767L8.982 1.566zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5zm.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/>
               </svg>
-              <strong>拓元日期／區域頁自動刷新已停用：</strong>刷新間隔不是大於 0 的數字（例如 0 或留空）時，日期頁與區域頁在沒有可選項目（尚未開賣、已售完或關鍵字未命中）時不會重新整理。票數頁張數不足時、Ticketmaster 設定張數連續失敗 30 次後的重新整理維持原本行為，間隔為 0 時會立即重新整理。需要持續刷新請設為 8 秒以上。
+              <strong>自動刷新已停用：</strong>刷新間隔不是大於 0 的數字（例如 0 或留空）時，頁面沒有可選項目（尚未開賣、已售完或關鍵字未命中）就不會自動重新整理。送出失敗、頁面出錯，或拓元票數頁張數不足時，仍會重新整理。需要持續刷新請設為大於 0 的秒數，拓元建議 8 秒以上。
               <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
           </div>
@@ -619,12 +562,7 @@
         </div>
 
 
-        <div class="row mb-3">
-          <label for="reset_browser_interval" class="col-sm-2 col-form-label">重新啟動瀏覽器間隔(秒)<span class="help-icon" data-help="reset_browser_interval" title="重新啟動瀏覽器間隔說明" tabindex="0" role="button" aria-label="重新啟動瀏覽器間隔 說明"></span></label>
-          <div class="col-sm-10 col-lg-8 col-xl-6">
-            <input class="form-control" id="reset_browser_interval" value="" />
-          </div>
-        </div>
+        <h2 class="form-section" id="sec_browser">瀏覽器與連線</h2>
         <div class="row mb-3">
           <label for="server_port" class="col-sm-2 col-form-label">設定介面 Port<span class="help-icon" data-help="server_port" title="設定介面 Port 說明" tabindex="0" role="button" aria-label="設定介面 Port 說明"></span>
           </label>
@@ -645,7 +583,7 @@
           </div>
         </div>
 
-        <div class="row mb-3" data-under="tixcraft kham ticket udn cpbl">
+        <div class="row mb-3" data-under="ibon kham ticket udn cpbl">
           <label class="col-sm-2 col-form-label">允許不連續座位<span class="help-icon" data-help="disable_adjacent_seat" title="停用相鄰座位說明" tabindex="0" role="button" aria-label="停用相鄰座位 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
             <div class="form-check form-switch">
@@ -663,7 +601,7 @@
             </div>
           </div>
         </div>
-        <div class="row mb-3" data-under="tixcraft kktix">
+        <div class="row mb-3">
           <label class="col-sm-2 col-form-label">擋掉 Facebook 連線<span class="help-icon" data-help="block_facebook_network" title="封鎖 Facebook 網路說明" tabindex="0" role="button" aria-label="封鎖 Facebook 網路 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
             <div class="form-check form-switch">
@@ -681,6 +619,7 @@
             </div>
           </div>
         </div>
+        <h2 class="form-section" id="sec_log">記錄</h2>
         <div class="row mb-3">
           <label class="col-sm-2 col-form-label">輸出除錯訊息<span class="help-icon" data-help="verbose" title="輸出除錯訊息說明" tabindex="0" role="button" aria-label="輸出除錯訊息 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
@@ -699,7 +638,7 @@
             </div>
           </div>
         </div>
-        <div class="row mb-3" data-under="tixcraft ibon kham ticket udn cpbl famiticket funone ticketplus">
+        <div class="row mb-3" data-under="tixcraft ibon kham ticket udn cpbl funone">
           <label class="col-sm-2 col-form-label">OCR<span class="help-icon" data-help="ocr_captcha_enable" title="OCR 驗證碼辨識說明" tabindex="0" role="button" aria-label="OCR 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
             <div class="form-check form-switch">
@@ -709,16 +648,16 @@
           </div>
         </div>
 
-        <div class="row mb-3" data-under="tixcraft ibon kham ticket udn cpbl famiticket funone ticketplus">
+        <div class="row mb-3" data-under="tixcraft">
           <label for="ocr_captcha_image_source" class="col-sm-2 col-form-label">OCR圖片取得方式<span class="help-icon" data-help="ocr_captcha_image_source" title="OCR 圖片取得方式說明" tabindex="0" role="button" aria-label="OCR 圖片取得方式 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
-            <select id="ocr_captcha_image_source" class="form-select" aria-label="Default select">
+            <select id="ocr_captcha_image_source" class="form-select">
               <option value="canvas">canvas</option>
               <option value="NonBrowser">NonBrowser</option>
             </select>
           </div>
         </div>
-        <div class="row mb-3" data-under="tixcraft ibon kham ticket udn cpbl famiticket funone ticketplus">
+        <div class="row mb-3" data-under="tixcraft ibon kham ticket udn cpbl">
           <label class="col-sm-2 col-form-label">自動送出<span class="help-icon" data-help="ocr_captcha_force_submit" title="OCR 自動送出說明" tabindex="0" role="button" aria-label="自動送出 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
             <div class="form-check form-switch">
@@ -727,7 +666,7 @@
             </div>
           </div>
         </div>
-        <div class="row mb-3" data-under="tixcraft ibon kham ticket udn cpbl famiticket funone ticketplus">
+        <div class="row mb-3" data-under="tixcraft ibon kham ticket udn cpbl">
           <label class="col-sm-2 col-form-label">自訓練模型<span class="help-icon" data-help="ocr_captcha_use_universal" title="使用通用 OCR 模型說明" tabindex="0" role="button" aria-label="使用通用 OCR 模型 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
             <div class="form-check form-switch">
@@ -735,22 +674,16 @@
               <label class="form-check-label" for="ocr_captcha_use_universal">啟用</label>
             </div>
             <div class="form-text">
-              開啟後使用自訓練 OCR 模型辨識驗證碼，不使用 ddddocr 官方模型及 beta 設定。
+              開啟後使用內附的自訓練模型辨識驗證碼。關閉則改用內建模型，準確率較低。
             </div>
           </div>
         </div>
-        <div class="row mb-3" data-under="tixcraft ibon kham ticket udn cpbl famiticket funone ticketplus">
-          <label for="remote_url" class="col-sm-2 col-form-label">OCR Server URL<span class="help-icon" data-help="remote_url" title="設定介面網址說明" tabindex="0" role="button" aria-label="設定介面網址 說明"></span></label>
-          <div class="col-sm-10 col-lg-8 col-xl-6">
-            <input class="form-control" id="remote_url" value="" />
-          </div>
-        </div>
-        <div class="row mb-3" data-under="tixcraft ibon kham ticket udn cpbl famiticket funone ticketplus">
+        <div class="row mb-3" data-under="tixcraft ibon kham ticket udn cpbl">
           <label for="ocr_model_path" class="col-sm-2 col-form-label">自訂 OCR 模型<span class="help-icon" data-help="ocr_model_path" title="自訂 OCR 模型說明" tabindex="0" role="button" aria-label="自訂 OCR 模型 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
             <input class="form-control" id="ocr_model_path" value="" placeholder="例如：assets/ocr_model 或 C:\models\my_ocr" />
             <div class="form-text">
-              自訂 OCR 模型<strong>資料夾</strong>路徑，資料夾內需包含 <code>custom.onnx</code> 和 <code>charsets.json</code>。支援相對路徑。若未填寫，將使用內建的 ddddocr 模型。
+              自訂 OCR 模型<strong>資料夾</strong>路徑，資料夾內需包含 <code>custom.onnx</code> 和 <code>charsets.json</code>。支援相對路徑。沒有自己訓練模型時，請保持預設 <code>assets/model/universal</code>；找不到檔案時會改用內建模型。
             </div>
           </div>
         </div>
@@ -759,7 +692,10 @@
       <!-- tab 4 -->
       <div class="tab-pane fade" id="verification-tab-pane" role="tabpanel" aria-labelledby="verification-tab" tabindex="2">
 
-        <div class="row mb-3">
+        <p class="form-text" id="verification-unset-note" data-under="none">請先在「基本設定」填入支援的售票網站，這裡才會顯示該網站可用的設定。</p>
+        <p class="form-text" id="verification-unsupported-note" data-under="cityline funone fansigo urbtix">這個售票網站沒有會用到的驗證題設定。</p>
+
+        <div class="row mb-3" data-under="tixcraft kktix ibon famiticket hkticketing">
           <label for="user_guess_string" class="col-sm-2 col-form-label">使用者自定字典<span class="help-icon" data-help="user_guess_string" title="使用者自定字典說明" tabindex="0" role="button" aria-label="使用者自定字典 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
             <textarea class="form-control" id="user_guess_string" rows="3" placeholder="多個答案請用分號分隔，例如：答案A;答案B;答案C"></textarea>
@@ -769,7 +705,7 @@
           </div>
         </div>
 
-        <div class="row mb-3">
+        <div class="row mb-3" data-under="tixcraft kktix ibon">
           <label class="col-sm-2 col-form-label">自動猜測驗證問題<span class="help-icon" data-help="auto_guess_options" title="自動猜測驗證選項說明" tabindex="0" role="button" aria-label="自動猜測驗證選項 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
             <div class="form-check form-switch">
@@ -793,12 +729,12 @@
 
         <!-- 偵測到的驗證問題 (隱藏，檔案存在時才顯示) -->
         <div class="alert alert-warning alert-dismissible fade" id="detected-question-alert" role="alert" style="display: none;">
-          <h5 class="alert-heading">
+          <h3 class="h5 alert-heading">
             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" class="bi bi-exclamation-triangle-fill me-2" viewBox="0 0 16 16">
               <path d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767L8.982 1.566zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5zm.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/>
             </svg>
             偵測到驗證問題！
-          </h5>
+          </h3>
           <hr>
           <p class="mb-2"><strong>問題內容：</strong></p>
           <div class="card bg-body-secondary">
@@ -859,7 +795,7 @@
         </div>
 
         <!-- 優惠代碼 -->
-        <div class="row mb-3">
+        <div class="row mb-3" data-under="tixcraft kktix ticketplus kham ticket udn cpbl">
           <label for="discount_code" class="col-sm-2 col-form-label">優惠代碼<span class="help-icon" data-help="discount_code" title="優惠代碼說明" tabindex="0" role="button" aria-label="優惠代碼 說明"></span></label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
             <input type="text" id="discount_code" value="" class="form-control" placeholder="優惠序號 / 加購序號 / 會員序號">
@@ -874,27 +810,29 @@
       <!-- tab 5 -->
       <div class="tab-pane fade" id="autofill-tab-pane" role="tabpanel" aria-labelledby="autofill-tab" tabindex="2">
 
+        <p class="form-text" id="autofill-unset-note" data-under="none">請先在「基本設定」填入支援的售票網站，這裡才會顯示該網站可用的設定。</p>
+
         <!-- 通用個人資料區塊 -->
-        <div class="card mb-4">
+        <div class="card mb-4" data-under="ibon ticketplus kham ticket udn cpbl">
           <div class="card-header">
-            <h6 class="mb-0">通用個人資料</h6>
+            <h2 class="h6 mb-0">通用個人資料</h2>
           </div>
           <div class="card-body">
-            <div class="row mb-3">
+            <div class="row mb-3" data-under="ibon">
               <label for="real_name" class="col-sm-2 col-form-label">真實姓名</label>
               <div class="col-sm-10 col-lg-8 col-xl-6">
                 <input class="form-control" id="real_name" value="" placeholder="請輸入真實姓名" />
               </div>
             </div>
 
-            <div class="row mb-3">
+            <div class="row mb-3" data-under="ibon">
               <label for="phone" class="col-sm-2 col-form-label">手機號碼</label>
               <div class="col-sm-10 col-lg-8 col-xl-6">
                 <input class="form-control" id="phone" value="" placeholder="例如：0912345678" />
               </div>
             </div>
 
-            <div class="row mb-3">
+            <div class="row mb-3" data-under="ibon ticketplus kham ticket udn cpbl">
               <label for="credit_card_prefix" class="col-sm-2 col-form-label">信用卡卡號前綴(數字)</label>
               <div class="col-sm-10 col-lg-8 col-xl-6">
                 <input class="form-control" id="credit_card_prefix" value="" placeholder="例如：412345 或 41234567" maxlength="8" inputmode="numeric" />
@@ -1092,9 +1030,9 @@
             <strong>⚠️ Cityline 登入說明（半自動模式）：</strong>
             <ol class="mb-0 mt-2">
               <li>程式會自動填入帳號（Email）</li>
-              <li>到信箱收取驗證碼並輸入</li>
-              <li>完成 Cloudflare Turnstile 驗證</li>
-              <li>驗證完成後，手動點擊「登入」按鈕</li>
+              <li>程式會嘗試通過 Cloudflare Turnstile 驗證，沒通過時請手動完成</li>
+              <li>程式會自動按下登入，Cityline 會把驗證碼寄到您的信箱</li>
+              <li><strong>請到信箱收取驗證碼，在瀏覽器輸入並完成登入</strong></li>
               <li>登入成功後，程式會自動偵測並繼續執行搶票流程</li>
             </ol>
           </div>
@@ -1111,6 +1049,7 @@
               <input type="password" id="urbtix_password" value="" class="form-control" autocomplete="current-password">
             </div>
             </form>
+            <div class="form-text" id="urbtix-unsupported-note">Urbtix 目前只會開啟網站或登入頁，不會自動登入或搶票。</div>
           </div>
         </div>
 
@@ -1151,7 +1090,7 @@
           <label class="col-sm-2 col-form-label">執行中實例</label>
           <div class="col-sm-10 col-lg-8 col-xl-6">
             <div class="d-flex align-items-center mb-2">
-              <button type="button" class="btn btn-sm btn-outline-warning" id="pause_all_btn" onclick="pause_all_instances()">全部暫停</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" id="pause_all_btn" onclick="pause_all_instances()">全部暫停</button>
               <span class="text-muted small ms-2">每 2 秒更新；離線 = 逾 30 秒無心跳；忙碌 = 主迴圈逾 30 秒沒有進展（排隊、Cloudflare 或連線異常）</span>
             </div>
             <div class="table-responsive">
@@ -1253,7 +1192,7 @@
                       <strong>注意事項：</strong>
                       <ul class="mb-0">
                         <li>時間格式必須精確，格式錯誤會導致功能失效</li>
-                        <li>程式會持續檢查系統時間，匹配到設定時間會立即執行對應動作</li>
+                        <li>程式會持續檢查系統時間，符合設定時間會立即執行對應動作</li>
                         <li>建議搭配暫停與繼續關鍵字使用，避免程式一直處於暫停狀態</li>
                         <li>秒數關鍵字會在每分鐘的指定秒數觸發，適合做週期性控制</li>
                       </ul>
@@ -1274,12 +1213,12 @@
   <!-- Sticky action bar: fixed to the viewport bottom so the four primary
        actions stay reachable at any scroll position -->
   <div class="action-bar" id="action_bar">
-    <div class="action-bar-inner">
+    <div class="action-bar-inner container">
+      <button class="btn btn-outline-danger" id="reset_btn">重設為預設值</button>
+      <button class="btn btn-outline-secondary" id="exit_btn">結束</button>
+      <span class="action-status" id="run_btn_pressed_message" role="status"></span>
+      <button class="btn btn-outline-primary" id="save_btn">存檔</button>
       <button class="btn btn-primary" id="run_btn">搶票</button>
-      <button class="btn btn-success" id="save_btn">存檔</button>
-      <button class="btn btn-warning" id="reset_btn">重設為預設值</button>
-      <button class="btn btn-danger" id="exit_btn">結束</button>
-      <span class="text-danger" id="run_btn_pressed_message"></span>
     </div>
   </div>
 
@@ -1327,7 +1266,7 @@
      data-bs-scroll="true" data-bs-backdrop="false"
      aria-labelledby="helpPanelTitle">
   <div class="offcanvas-header border-bottom">
-    <h5 class="offcanvas-title" id="helpPanelTitle">說明</h5>
+    <h2 class="h5 offcanvas-title" id="helpPanelTitle">說明</h2>
     <button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button>
   </div>
   <div class="offcanvas-body" id="helpPanelBody"></div>
@@ -1337,7 +1276,7 @@
   </div>
 </div>
 
-  <script src="help-content.js?v=2026120513"></script>
-  <script src="settings.js?v=2026120513"></script>
+  <script src="help-content.js?v=2026122801"></script>
+  <script src="settings.js?v=2026122820"></script>
 </body>
 </html>

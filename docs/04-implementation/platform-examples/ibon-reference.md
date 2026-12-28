@@ -1,7 +1,7 @@
 # iBon 平台參考實作
 
 **文件說明**：iBon 平台的完整實作參考，重點覆蓋 Shadow DOM 處理、Angular SPA 架構、DOMSnapshot API 應用等高難度技術挑戰。
-**最後更新**：2025-12-02
+**最後更新**：2026-12-28
 
 ---
 
@@ -12,7 +12,7 @@
 - **closed Shadow DOM**：最具技術挑戰性的 DOM 結構
 - **Angular SPA**：單頁應用程式（需特殊事件觸發）
 - **DOMSnapshot 平坦化**：突破 Shadow DOM 限制的關鍵技術
-- **兩種頁面架構**：Event 頁面（新版 SPA）+ .aspx 頁面（舊版）
+- **兩種頁面架構**：NewEvent 頁面（新版 SPA）+ .aspx 頁面（舊版）
 
 **完成度**：100% ✅
 **推薦作為**：Shadow DOM 處理、DOMSnapshot API 的參考實作
@@ -28,7 +28,8 @@
 | Stage 4 | `nodriver_ibon_date_auto_select()` | 10625 | 日期選擇（DOMSnapshot）|
 | Stage 4 | `nodriver_ibon_date_auto_select_pierce()` | 10234 | 日期選擇（CDP pierce）|
 | Stage 5 | `nodriver_ibon_area_auto_select()` | 12233 | 區域選擇（DOMSnapshot）|
-| Stage 5 | `nodriver_ibon_event_area_auto_select()` | 11728 | 區域選擇（Event 頁面）|
+| Stage 5 | `nodriver_ibon_event_area_auto_select()` | 11728 | 區域選擇（Event 頁面，ibon 已停用）|
+| Stage 3, 5, 6, 10 | `nodriver_ibon_new_event()` | - | NewEvent 頁面：更新票區、選區、設定張數、下一步 |
 | Stage 6 | `nodriver_ibon_ticket_number_auto_select()` | 12813 | 票數自動設定 |
 | Stage 7 | `nodriver_ibon_get_captcha_image_from_shadow_dom()` | 12970 | 驗證碼圖片擷取 |
 | Stage 7 | `nodriver_ibon_captcha()` | 13627 | OCR 驗證碼處理 |
@@ -367,16 +368,18 @@ async def nodriver_ibon_get_captcha_image_from_shadow_dom(tab, config_dict):
 ### 挑戰
 
 iBon 有**兩種不同的頁面架構**：
-1. **Event 頁面**（新版）：`/Event/...` 路徑,Angular SPA
-2. **.aspx 頁面**（舊版）：`/ActivityDetail.aspx` 路徑,傳統伺服器渲染
+1. **NewEvent 頁面**（新版）：`ticket.ibon.com.tw/NewEvent/{產品ID}/{場次ID}/{活動ID}`，Angular SPA，票區和張數在同一頁
+2. **.aspx 頁面**（舊版）：`orders.ibon.com.tw/application/UTK02/...`，傳統伺服器渲染
+
+由 ibon 決定每個場次走哪一種。`/NewEvent/` 取代了先前的 `/Event/` 與 `/EventBuy/`，程式仍保留這兩個舊路由。
 
 ### 解決方案
 
 ```python
 # 根據 URL 判斷頁面類型
-if '/Event/' in url:
-    # 新版 Event 頁面（Angular SPA）
-    await nodriver_ibon_event_area_auto_select(tab, config_dict)
+if '/newevent/' in url.lower():
+    # 新版 NewEvent 頁面（Angular SPA）
+    await nodriver_ibon_new_event(tab, config_dict)
 elif '.aspx' in url:
     # 舊版 .aspx 頁面
     await nodriver_ibon_area_auto_select(tab, config_dict)
@@ -384,12 +387,16 @@ elif '.aspx' in url:
 
 **兩種實作的差異**：
 
-| 項目 | Event 頁面 | .aspx 頁面 |
+| 項目 | NewEvent 頁面 | .aspx 頁面 |
 |------|-----------|-----------|
-| DOM 結構 | Shadow DOM | 標準 DOM + Shadow DOM |
-| 函式名稱 | `nodriver_ibon_event_area_auto_select()` | `nodriver_ibon_area_auto_select()` |
-| 程式碼行數 | 393 行 | 1295 行 |
-| 複雜度 | 中等 | 極高 |
+| DOM 結構 | 標準 DOM | 標準 DOM + Shadow DOM |
+| 函式名稱 | `nodriver_ibon_new_event()` | `nodriver_ibon_area_auto_select()` |
+| 選張數 | 同一頁，按「＋」 | 下一頁，下拉選單 |
+| 沒有票時 | 按「更新票區」，不重新載入整頁 | 重新載入頁面 |
+| 驗證碼 | 沒有 | 有些場次有 |
+
+NewEvent 頁面只處理電腦配位。使用者切到「自行選位」時，程式不介入。
+「更新票區」有網站自己的冷卻時間（目前 5 秒），間隔設得更短也不會更快。
 
 ---
 
@@ -473,9 +480,10 @@ async def ibon_purchase_flow_example():
     # → 使用 DOMSnapshot 找到日期按鈕
     # → CDP dispatchMouseEvent 點擊
 
-    # Stage 5: 區域選擇（1295行巨型函數）
-    if '/Event/' in url:
-        await nodriver_ibon_event_area_auto_select(tab, config_dict)
+    # Stage 5: 區域選擇
+    if '/newevent/' in url.lower():
+        # 這一頁包辦選區、張數與「下一步」
+        await nodriver_ibon_new_event(tab, config_dict)
     else:
         await nodriver_ibon_area_auto_select(tab, config_dict)
     # → DOMSnapshot 平坦化 Shadow DOM
@@ -487,7 +495,7 @@ async def ibon_purchase_flow_example():
     await nodriver_ibon_captcha(tab, config_dict, ocr)
     # → DOMSnapshot 找驗證碼圖片
     # → Page.captureScreenshot 截圖
-    # → ddddocr 辨識
+    # → ocr_engine 辨識
     # → 填入答案 + Angular scope.$apply()
 ```
 
@@ -786,6 +794,7 @@ SUBMIT_BTN_CSS = 'div.editor-box a.btn'
 | **v1.2** | **2025-10** | **Event 頁面支援 + Angular 整合** |
 | **v1.3** | **2025-11** | **Early Return Pattern + 效能最佳化** |
 | **v1.4** | **2025-12** | **驗證問題自動填寫（前/末 X 碼智慧提取）** |
+| **v1.5** | **2026-12** | **NewEvent 頁面支援（電腦配位）** |
 
 **v1.4 亮點**：
 - ✅ 驗證問題自動填寫功能

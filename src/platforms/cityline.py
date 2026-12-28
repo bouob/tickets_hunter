@@ -11,6 +11,7 @@ import util
 from nodriver_common import (
     check_and_handle_pause,
     handle_cloudflare_challenge,
+    is_page_reload_enabled,
     nodriver_current_url,
     play_sound_while_ordering,
     send_discord_notification,
@@ -45,13 +46,11 @@ _state = {}
 def is_cityline_login_page(url):
     """True for both the global (cityline.com) and venue (cityline.com.hk) member login pages.
 
-    The second (venue) login lands on www.cityline.com.hk/en_US/Login.html, where the
-    '.hk' between 'cityline.com' and '/Login.html' breaks a naive 'cityline.com/Login.html'
-    substring match. 'cityline.com' is a substring of 'cityline.com.hk', so checking the
-    domain and path separately covers both. targetUrl slashes are percent-encoded (%2F),
+    The second (venue) login lands on www.cityline.com.hk/en_US/Login.html, so the host
+    may be on either realm. targetUrl slashes are percent-encoded (%2F),
     so '/Login.html' only matches the real path, never the query string.
     """
-    return 'cityline.com' in url and '/Login.html' in url
+    return util.is_site_url(url, 'cityline.com', 'cityline.com.hk') and '/Login.html' in url
 
 
 async def nodriver_cityline_auto_retry_access(tab, url, config_dict):
@@ -220,7 +219,8 @@ async def nodriver_cityline_date_auto_select(tab, config_dict):
         else:
             # Strict mode
             debug.log("[DATE FALLBACK] date_auto_fallback=false, fallback is disabled")
-            if auto_reload_coming_soon_page and len(formated_area_list) == 0:
+            if (auto_reload_coming_soon_page and len(formated_area_list) == 0
+                    and is_page_reload_enabled(config_dict, debug, "CITYLINE DATE")):
                 # Auto reload if no dates available
                 debug.log("[DATE FALLBACK] Auto-reloading page...")
                 try:
@@ -989,7 +989,7 @@ async def nodriver_cityline_main(tab, url, config_dict):
             "last_homepage_redirect_time": 0,
         })
 
-    if 'msg.cityline.com' in url or 'event.cityline.com' in url:
+    if util.is_site_url(url, 'msg.cityline.com', 'msg.cityline.com.hk') or util.is_site_url(url, 'event.cityline.com', 'event.cityline.com.hk'):
         is_dom_ready = False
         try:
             html_body = await tab.get_content()
@@ -1003,7 +1003,7 @@ async def nodriver_cityline_main(tab, url, config_dict):
             pass
 
     # Cookie acceptance (FR-010)
-    if '.cityline.com/Events.html' in url:
+    if util.is_site_url(url, 'cityline.com') and '.cityline.com/Events.html' in url:
         await nodriver_cityline_cookie_accept(tab)
 
     # Advertisement removal (FR-008)
@@ -1061,7 +1061,7 @@ async def nodriver_cityline_main(tab, url, config_dict):
 
     # Event detail page on shows.cityline.com
     # https://shows.cityline.com/tc/2026/jordanchan.html
-    if 'shows.cityline.com' in url:
+    if util.is_site_url(url, 'shows.cityline.com', 'shows.cityline.com.hk'):
         if not _state["buy_button_pressed"]:
             # Wait for and click buy ticket button
             button_clicked = await nodriver_cityline_press_buy_button(tab, config_dict)
@@ -1080,7 +1080,7 @@ async def nodriver_cityline_main(tab, url, config_dict):
 
     # date page.
     #https://venue.cityline.com/utsvInternet/EVENT_NAME/eventDetail?event=EVENT_CODE
-    if 'venue.cityline.com' in url and '/eventDetail?' in url:
+    if util.is_site_url(url, 'venue.cityline.com', 'venue.cityline.com.hk') and '/eventDetail?' in url:
         # Always check for login modal (independent of flag, for cookie capture)
         await nodriver_cityline_check_login_modal(tab, config_dict)
 
@@ -1090,7 +1090,7 @@ async def nodriver_cityline_main(tab, url, config_dict):
                 is_button_clicked = await nodriver_cityline_purchase_button_press(tab, config_dict)
                 if is_button_clicked:
                     _state["purchase_button_pressed"] = True
-    elif 'venue.cityline.com' not in url:
+    elif not util.is_site_url(url, 'venue.cityline.com', 'venue.cityline.com.hk'):
         # Only reset when completely leaving venue.cityline.com domain
         _state["purchase_button_pressed"] = False
         # Also reset the modal flag: the eventDetail login modal (loginPrompt=true) is
@@ -1102,7 +1102,7 @@ async def nodriver_cityline_main(tab, url, config_dict):
 
     # area page:
     # https://venue.cityline.com/utsvInternet/EVENT_NAME/performance?event=EVENT_CODE&perfId=PROFORMANCE_ID
-    if 'venue.cityline.com' in url and '/performance?' in url:
+    if util.is_site_url(url, 'venue.cityline.com', 'venue.cityline.com.hk') and '/performance?' in url:
         # Reset modal flag when successfully navigated to performance page
         _state["modal_handled"] = False
         # Reset purchase button flag so eventDetail re-triggers Continue on reload
@@ -1119,7 +1119,7 @@ async def nodriver_cityline_main(tab, url, config_dict):
                 is_area_processed = await nodriver_cityline_performance(tab, config_dict)
                 if is_area_processed:
                     _state["performance_processed"] = True
-    elif 'venue.cityline.com' not in url:
+    elif not util.is_site_url(url, 'venue.cityline.com', 'venue.cityline.com.hk'):
         # Reset flag when leaving venue.cityline.com domain
         _state["performance_processed"] = False
         _state["played_sound_ticket"] = False
@@ -1128,7 +1128,7 @@ async def nodriver_cityline_main(tab, url, config_dict):
 
     # Shopping basket page (success detection)
     # https://venue.cityline.com/utsvInternet/internet/shoppingBasket
-    if 'venue.cityline.com' in url and '/shoppingBasket' in url:
+    if util.is_site_url(url, 'venue.cityline.com', 'venue.cityline.com.hk') and '/shoppingBasket' in url:
         await nodriver_cityline_check_shopping_basket(tab, config_dict)
     else:
         # Reset order sound flag when not on shopping basket page (allow replay for next purchase)

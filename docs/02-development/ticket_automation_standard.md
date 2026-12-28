@@ -1,7 +1,7 @@
 # 搶票自動化標準功能定義
 
 **文件說明**：定義完整搶票程式的 12 階段標準架構、功能模組拆分規範與開發評估標準
-**最後更新**：2026-11-04
+**最後更新**：2026-12-28
 
 ---
 
@@ -449,9 +449,9 @@ config_dict["ocr_captcha"]["image_source"]  # 圖片來源（canvas/img）
 │   ├── get_captcha_image(driver, image_source: str) -> bytes
 │   │   ├── get_from_canvas(driver) -> bytes
 │   │   └── get_from_img_tag(driver) -> bytes
-│   ├── ocr_recognize(image_data: bytes, use_beta: bool) -> str
-│   │   ├── use_ddddocr(image: bytes) -> str
-│   │   ├── use_beta_model(image: bytes) -> str
+│   ├── ocr_recognize(image_data: bytes) -> str
+│   │   ├── use_self_trained_model(image: bytes) -> str  # 預設
+│   │   ├── use_builtin_model(image: bytes) -> str  # 備援
 │   │   └── filter_result(text: str) -> str
 │   ├── input_captcha_code(driver, code: str) -> bool
 │   ├── submit_or_wait(driver, force_submit: bool) -> bool
@@ -1163,7 +1163,7 @@ def select_item(items):
 ---
 
 **文件版本**：v1.1
-**最後更新**：2026-03-09
+**最後更新**：2026-12-28
 **相關文件**：
 - [程式結構索引](./structure.md)
 - [開發規範指南](./development_guide.md)

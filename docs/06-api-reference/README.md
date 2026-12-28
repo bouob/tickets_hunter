@@ -12,6 +12,6 @@
 | [zendriver_api_guide.md](zendriver_api_guide.md) | **主要參考** — zendriver API 與遷移破壞性差異 |
 | [cdp_protocol_reference.md](cdp_protocol_reference.md) | CDP（Chrome DevTools Protocol）完整參考 |
 | [shadow_dom_pierce_guide.md](shadow_dom_pierce_guide.md) | Shadow DOM CDP pierce 穿透指南 |
-| [ddddocr_api_guide.md](ddddocr_api_guide.md) | 驗證碼 OCR 識別 API |
+| [ddddocr_api_guide.md](ddddocr_api_guide.md) | 專案內建 OCR 引擎（`ocr_engine`）API |
 | [nodriver_api_guide.md](nodriver_api_guide.md) | （已棄用）nodriver API，遷移前參考 |
 | [nodriver_selector_analysis.md](nodriver_selector_analysis.md) | （已棄用）nodriver selector 最佳實踐分析 |

@@ -2,7 +2,7 @@
 文件說明：macOS 使用者的下載、執行與自行打包完整流程
 分類：Getting Started (level: 1)
 目標受眾：macOS 使用者
-最後更新：2026-09-22
+最後更新：2026-12-22
 -->
 
 # macOS 使用指南
@@ -10,12 +10,12 @@
 macOS 版由 GitHub Actions 自動建置，隨每次 Release 一起發布。**多數人只要下載、解除一次
 Gatekeeper 限制就能用**，不需要裝 Python、也不需要自己打包。
 
-想從原始碼建、或用的是 Intel Mac（官方版只有 Apple Silicon）才需要看後半段。
+想從原始碼建才需要看後半段。Intel Mac 已不在支援範圍。
 
 | 你的情況 | 看哪一段 |
 |----------|----------|
 | Apple Silicon（M1/M2/M3/M4） | [下載官方版](#下載官方版) |
-| Intel Mac | [自行打包](#自行打包) |
+| Intel Mac | 不支援，見[已知狀況](#已知狀況) |
 | 想改程式碼 | [自行打包](#自行打包) |
 
 ---
@@ -32,8 +32,8 @@ Gatekeeper 限制就能用**，不需要裝 Python、也不需要自己打包。
 | `tickets_hunter_macos_arm64_vXXXX.XX.XX.zip` | 程式本體 |
 | `SHA256SUMS-macos-arm64.txt` | 校驗碼（選用） |
 
-**只有 Apple Silicon 版，需要 macOS 13 Ventura 以上。** 不確定自己是哪一種的話，左上角蘋果選單
-→「關於這台 Mac」，晶片寫 Apple M 開頭就是。Intel Mac 請改看[自行打包](#自行打包)。
+**只有 Apple Silicon 版，需要 macOS 14 Sonoma 以上。** 不確定自己是哪一種的話，左上角蘋果選單
+→「關於這台 Mac」，晶片寫 Apple M 開頭就是。Intel Mac 無法使用，見[已知狀況](#已知狀況)。
 
 ### 步驟 2：解壓縮
 
@@ -89,7 +89,7 @@ shasum -a 256 -c SHA256SUMS-macos-arm64.txt
 
 ## 自行打包
 
-Intel Mac 沒有官方版，想改程式碼也需要自己建。整個流程包成一個檔案，雙擊就好。
+想改程式碼就需要自己建。整個流程包成一個檔案，雙擊就好。
 
 PyInstaller 無法交叉編譯：打包工具會把執行當下那台機器的 Python 直譯器與原生模組一起收進
 成品，所以 macOS 版**必須在 Mac 上建**，在 Windows 上執行只會產出 Windows 版。
@@ -98,32 +98,33 @@ PyInstaller 無法交叉編譯：打包工具會把執行當下那台機器的 P
 
 | 項目 | 需求 |
 |------|------|
-| macOS | 13 Ventura 以上 |
-| Python | **3.11**（推薦 3.11.9） |
+| 晶片 | Apple Silicon（M 系列） |
+| macOS | 14 Sonoma 以上 |
+| Python | **3.14**（推薦 3.14.11） |
 | 硬碟空間 | 約 2 GB |
 | 時間 | 首次約 10 分鐘，之後重跑不到 1 分鐘 |
 
-**Python 3.10 以下與 3.13 以上都不能用，3.12 未經驗證。** 驗證碼辨識用的 ddddocr 限定 Python 3.12 以下，
-圖片處理的 Pillow 13 與設定頁的 tornado 6.6 需要 3.11 以上。
-打包腳本只會尋找 `python3.11`，不會誤用系統預設的 `python3`。
+**Python 3.11 以下與 3.15 以上都不能用，3.12 與 3.13 未完整驗證。** numpy 2.5 需要 3.12 以上，
+驗證碼辨識用的 onnxruntime 1.32 還沒有 3.15 的安裝套件。
+打包腳本只會尋找 `python3.14`，不會誤用系統預設的 `python3`。
 
-最低需要 macOS 13，是因為 onnxruntime 與 OpenCV 的 Apple Silicon 安裝套件只支援 13 以上，
-在 macOS 12 上安裝套件這一步就會失敗。
+最低需要 macOS 14，是因為 onnxruntime 與 numpy 的 Apple Silicon 安裝套件只支援 14 以上，
+在 macOS 13 上安裝套件這一步就會失敗。
 
 ### 步驟 1：安裝 Python
 
 ```bash
-python3.11 --version
+python3.14 --version
 ```
 
-顯示 `Python 3.11.x` 就跳到步驟 2。顯示 `command not found` 的話：
+顯示 `Python 3.14.x` 就跳到步驟 2。顯示 `command not found` 的話：
 
 ```bash
-brew install python@3.11
+brew install python@3.14
 ```
 
 沒有 Homebrew 的話先裝它（[brew.sh](https://brew.sh)），或從
-[python.org](https://www.python.org/downloads/) 下載 3.11.9 的安裝檔。
+[python.org](https://www.python.org/downloads/) 下載 3.14.11 的安裝檔。
 
 ### 步驟 2：下載原始碼
 
@@ -149,7 +150,7 @@ open build_scripts/macos/
 ./build_scripts/macos/build.command
 ```
 
-它會挑選 Python、建立虛擬環境、安裝套件、檢查驗證碼辨識能不能用、打包、跑 21 項檢查（含打包後的驗證碼辨識自我檢查），最後
+它會挑選 Python、建立虛擬環境、安裝套件、檢查驗證碼辨識能不能用、打包、跑 22 項檢查（含打包後的驗證碼辨識自我檢查），最後
 自動解除 Gatekeeper 限制。跑完會停住等你按 Return。
 
 **重跑很快**：虛擬環境會沿用，套件只有在 `requirement.txt` 有更動時才重裝。
@@ -157,7 +158,7 @@ open build_scripts/macos/
 成功時會看到：
 
 ```
-All 21 checks passed
+All 22 checks passed
 Bundle: /Users/你的帳號/tickets_hunter/dist/tickets_hunter
 
 Gatekeeper quarantine flag cleared.
@@ -206,9 +207,9 @@ git pull
 chmod +x tickets_hunter/*.command
 ```
 
-### 打包時顯示找不到 Python 3.11
+### 打包時顯示找不到 Python 3.14
 
-回到自行打包的步驟 1。注意 `python3 --version` 顯示的版本**不代表** `python3.11` 存在——
+回到自行打包的步驟 1。注意 `python3 --version` 顯示的版本**不代表** `python3.14` 存在——
 macOS 內建的 `python3` 通常是別的版本。
 
 ### 打包失敗
@@ -221,7 +222,7 @@ python build_scripts/build_local.py --keep
 
 然後看 `build/*/warn-*.txt`。
 
-### 21 項檢查有失敗
+### 22 項檢查有失敗
 
 檢查項目包含驗證碼模型有沒有被正確打包、打包後能不能實際辨識驗證碼、不該進去的大型套件有沒有被排除。任何一項失敗都表示
 打包出來的東西有問題，請把完整輸出貼到
@@ -235,12 +236,14 @@ python build_scripts/build_local.py --keep
 被正確辨識、通過伺服器驗證，一路走到結帳頁。曾有說法指 ARM 環境無法使用圖形驗證碼辨識，
 以這次的結果而言並不成立。
 
-若你看到「ddddocr 組件無法使用」，那是安裝問題而不是架構限制——通常是 Python 版本不對，
-回到上面的步驟 1 確認用的是 3.11。
+驗證碼辨識由專案內建的模組負責，底層是 onnxruntime。若啟動時顯示找不到 `onnxruntime`，
+那是安裝問題而不是架構限制——通常是 Python 版本不對，回到上面的步驟 1 確認用的是 3.14。
 
-**Intel Mac 沒有官方版，也沒有實測過。** 打包流程本身不區分架構，理論上可行，但沒有人跑過。
-官方版不含 Intel 是因為 GitHub 的 x86_64 建置環境將於 2027 年 8 月退場，而 macOS 的建置
-額度計費是其他系統的 10 倍。若你在 Intel Mac 上成功或失敗，歡迎回報。
+**Intel Mac 不支援，自行打包也不行。** onnxruntime 從 1.24 起不再提供 Intel Mac 的安裝套件，
+本專案使用 1.32，在 Intel Mac 上安裝套件這一步就會失敗。
+
+**音效通知尚未在實機確認。** 音效改由 macOS 內建的 `afplay` 播放，但還沒有人在 Mac 上
+實際聽過；Discord／Telegram 通知不受影響。若沒有聲音，歡迎回報。
 
 **沒有 Apple 簽章。** 簽章與公證需要每年付費的開發者帳號。替代方案是每個版本都附
 build provenance attestation，可以驗證檔案確實出自這個 repo 的公開原始碼。

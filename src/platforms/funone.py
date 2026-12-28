@@ -4,21 +4,25 @@
 
 import asyncio
 import base64
+import json
 import re
 import time
 
 try:
-    import ddddocr
+    import ocr_engine
 except Exception:
     pass
 
 import util
 from nodriver_common import (
+    is_page_reload_enabled,
     check_and_handle_pause,
+    create_universal_ocr,
     nodriver_current_url_safe,
     play_sound_while_ordering,
     send_discord_notification,
     send_telegram_notification,
+    warm_up_ocr,
 )
 
 
@@ -698,7 +702,7 @@ async def nodriver_funone_check_sold_out(tab, config_dict):
     try:
         check_sold_out_js = f'''
         (function() {{
-            const keywords = {keywords};
+            const keywords = {json.dumps(keywords)};
             const ticketInfo = [];
             let totalRemaining = 0;
             let matchedRemaining = 0;
@@ -946,8 +950,8 @@ async def nodriver_funone_assign_ticket_number(tab, config_dict):
         set_quantity_js = f'''
         (function() {{
             const targetQty = {ticket_number};
-            const keywords = {keywords};
-            const excludeKeywords = {exclude_keywords};
+            const keywords = {json.dumps(keywords)};
+            const excludeKeywords = {json.dumps(exclude_keywords)};
             const areaAutoFallback = {'true' if area_auto_fallback else 'false'};
 
             // FunOne ticket selection page structure:
@@ -974,7 +978,7 @@ async def nodriver_funone_assign_ticket_number(tab, config_dict):
                 while (container && depth < 5) {{
                     rowText = container.textContent || '';
                     // Check if this container has ticket info (price pattern)
-                    if (/TWD|NT\$|\d+元/.test(rowText)) {{
+                    if (/TWD|NT\\$|\\d+元/.test(rowText)) {{
                         break;
                     }}
                     container = container.parentElement;
@@ -1080,7 +1084,7 @@ async def nodriver_funone_assign_ticket_number(tab, config_dict):
                 let rowText = '';
                 while (container && depth < 5) {{
                     rowText = container.textContent || '';
-                    if (/TWD|NT\$|\d+\u5143/.test(rowText)) break;
+                    if (/TWD|NT\\$|\\d+\u5143/.test(rowText)) break;
                     container = container.parentElement;
                     depth++;
                 }}
@@ -1335,6 +1339,36 @@ async def nodriver_funone_reload_captcha(tab):
         return False
 
 
+def _get_captcha_ocr(config_dict):
+    """The FunOne captcha model, loaded once.
+
+    The universal model reads this captcha far better than the builtin one, so
+    the builtin default model is only used when the universal one is turned off
+    or missing. set_ranges(5) = uppercase A-Z + 0-9. It only records the range;
+    the caller does the actual filtering.
+    """
+    if "ocr_instance" not in _state:
+        ocr = create_universal_ocr(config_dict)
+        if ocr is None:
+            ocr = ocr_engine.CaptchaOcr(beta=False)
+            ocr.set_ranges(5)
+        warm_up_ocr(ocr)
+        _state["ocr_instance"] = ocr
+    return _state["ocr_instance"]
+
+
+def _preload_captcha_ocr(config_dict):
+    """Load the model before the captcha page; tried once per run."""
+    if _state.get("ocr_preload_done") or not config_dict.get("ocr_captcha", {}).get("enable", False):
+        return
+    _state["ocr_preload_done"] = True
+    try:
+        _get_captcha_ocr(config_dict)
+    except Exception as exc:
+        debug = util.create_debug_logger(config_dict)
+        debug.log(f"[FUNONE OCR] Preload failed: {exc}")
+
+
 async def nodriver_funone_ocr_captcha(tab, config_dict, base64_data):
     """
     Perform OCR on FunOne captcha image and fill the input
@@ -1361,27 +1395,20 @@ async def nodriver_funone_ocr_captcha(tab, config_dict, base64_data):
 
         debug.log(f"[FUNONE OCR] Image size: {len(img_bytes)} bytes")
 
-        # Use cached OCR instance or create new one
-        # IMPORTANT: beta=False required for set_ranges to work
-        # set_ranges(5) = uppercase A-Z + 0-9 (FunOne captcha charset)
-        if "ocr_instance" not in _state:
-            ocr_obj = ddddocr.DdddOcr(show_ad=False, beta=False)
-            ocr_obj.set_ranges(5)
-            _state["ocr_instance"] = ocr_obj
-        ocr_instance = _state["ocr_instance"]
-        ocr_answer = ocr_instance.classification(img_bytes)
+        ocr_answer = _get_captcha_ocr(config_dict).classification(img_bytes)
 
         if ocr_answer:
             # Filter to uppercase A-Z and digits 0-9 only
-            # set_ranges(5) doesn't perfectly constrain, may include CJK or lowercase
+            # The answer may still include CJK or lowercase characters
             import re
             ocr_answer = re.sub(r'[^A-Za-z0-9]', '', ocr_answer).upper()
 
             debug.log(f"[FUNONE OCR] Result: {ocr_answer} (length: {len(ocr_answer)})")
 
-            # FunOne captcha is typically 5 characters
-            if len(ocr_answer) < 4 or len(ocr_answer) > 6:
-                debug.log(f"[FUNONE OCR] Invalid length: {len(ocr_answer)}, expected 4-6 chars")
+            # The site takes exactly 5 characters. The form page is filled only
+            # once, so a short answer typed there would never be read again.
+            if len(ocr_answer) != 5:
+                debug.log(f"[FUNONE OCR] Invalid length: {len(ocr_answer)}, expected 5 chars")
                 return False
 
             # Fill the captcha input
@@ -1391,10 +1418,10 @@ async def nodriver_funone_ocr_captcha(tab, config_dict, base64_data):
                 for (const input of inputs) {{
                     const placeholder = (input.placeholder || '').toLowerCase();
                     if (placeholder.includes('驗證') || placeholder.includes('captcha')) {{
-                        input.value = '{ocr_answer}';
+                        input.value = {json.dumps(ocr_answer)};
                         input.dispatchEvent(new Event('input', {{ bubbles: true }}));
                         input.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                        return {{ success: true, value: '{ocr_answer}' }};
+                        return {{ success: true, value: {json.dumps(ocr_answer)} }};
                     }}
                 }}
                 return {{ success: false }};
@@ -1440,7 +1467,7 @@ async def nodriver_funone_detect_step(tab):
             }
 
             // Priority 2: Check URL for step parameter
-            const stepMatch = url.match(/[?&]step=(\d+)/);
+            const stepMatch = url.match(/[?&]step=(\\d+)/);
             if (stepMatch) {
                 return parseInt(stepMatch[1]);
             }
@@ -1761,7 +1788,7 @@ async def nodriver_funone_auto_reload(tab, config_dict):
 
             elif page_status == 'coming_soon':
                 auto_reload_coming_soon = config_dict.get("tixcraft", {}).get("auto_reload_coming_soon_page", True)
-                if auto_reload_coming_soon:
+                if auto_reload_coming_soon and is_page_reload_enabled(config_dict, debug, "FUNONE"):
                     debug.log("[FUNONE] Coming soon page, auto-reloading...")
                     await tab.sleep(1)
                     await tab.reload()
@@ -1859,13 +1886,14 @@ async def nodriver_funone_main(tab, url, config_dict):
             "order_submitted_url": "",
             "order_submitted_time": 0,
         })
+    _preload_captcha_ocr(config_dict)
 
     debug = util.create_debug_logger(config_dict)
 
     # Determine page type
     page_type = "UNKNOWN"
 
-    if 'tickets.funone.io' in url:
+    if util.is_site_url(url, 'tickets.funone.io'):
         if '/activity/activity_detail/' in url:
             page_type = "ACTIVITY_DETAIL"
         elif '/login' in url:
@@ -1960,6 +1988,12 @@ async def nodriver_funone_main(tab, url, config_dict):
                 _state["last_step"] = step
 
             if step == 1:
+                # Back at ticket selection: the next order alerts and gets its
+                # captcha filled again.
+                _state["played_sound_order"] = False
+                _state["captcha_attempted"] = False
+                _state["checkout_printed"] = False
+
                 # A submit from this URL is still in flight; re-checking now would
                 # read as sold out and reload an already-ordered page.
                 if _is_submit_cooldown(url,
@@ -2021,6 +2055,9 @@ async def nodriver_funone_main(tab, url, config_dict):
                         else:
                             debug.log(f"[FUNONE] Remaining {remaining} < needed {ticket_number}, refreshing...")
 
+                        if not is_page_reload_enabled(config_dict, debug, "FUNONE"):
+                            return tab
+
                         # Click refresh button to trigger WebSocket update
                         refresh_clicked = await nodriver_funone_click_refresh_button(tab, config_dict)
 
@@ -2051,7 +2088,8 @@ async def nodriver_funone_main(tab, url, config_dict):
 
                     if not qty_set:
                         # Keyword ticket is sold out - keep refreshing until available
-                        if _state.get("qty_fail_reason") == "sold_out":
+                        if (_state.get("qty_fail_reason") == "sold_out"
+                                and is_page_reload_enabled(config_dict, debug, "FUNONE")):
                             refresh_clicked = await nodriver_funone_click_refresh_button(tab, config_dict)
                             if not _state.get("qty_sold_out_refreshing"):
                                 debug.log(f"[FUNONE] Keyword ticket sold out, auto-refreshing, next wait {auto_reload_interval}s...")

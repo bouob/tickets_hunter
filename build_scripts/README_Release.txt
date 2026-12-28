@@ -46,7 +46,7 @@
   執行方式：
     雙擊 settings.exe → 瀏覽器自動開啟設定頁面
 
-  注意：首次執行會自動下載 Chrome 瀏覽器（約 100-200MB）
+  注意：電腦沒有安裝 Chrome 時，搶票引擎首次執行會自動下載一份（約 100-200MB）
 
 【搶票引擎（自動啟動，無需手動執行）】
   - nodriver_tixcraft.exe：ZenDriver 引擎
@@ -66,6 +66,7 @@ tickets_hunter/
 │
 ├── assets/                      資源檔案
 │   ├── icons/                   圖示檔案
+│   ├── model/                   驗證碼辨識模型
 │   └── sounds/                  音效檔案
 │
 ├── www/                         網頁設定介面
@@ -73,9 +74,10 @@ tickets_hunter/
 │   ├── settings.js              設定邏輯
 │   └── dist/                    Bootstrap, jQuery
 │
-├── settings.json                設定檔範本
 ├── README_Release.txt           本說明文件
-└── CHANGELOG.md                 版本更新記錄
+└── CHANGELOG.txt                版本更新記錄
+
+設定檔 settings.json 會在第一次按「存檔」或「搶票」後自動產生。
 
 【重要提醒】
   _internal/ 資料夾包含所有執行檔共用的依賴函式庫。
@@ -89,11 +91,10 @@ Step 1: 執行 settings.exe
   雙擊 settings.exe，瀏覽器會自動開啟設定介面。
 
 Step 2: 在網頁介面設定關鍵參數
-  - homepage：票務平台網址（例如：https://tixcraft.com）
-  - ticket_number：購票張數
-  - tixcraft.date_auto_select_mode：日期選擇模式
-  - tixcraft.area_auto_select_mode：區域選擇模式
-  - tixcraft.keyword：日期/區域關鍵字（支援多組 AND/OR 邏輯）
+  - 售票網站：活動頁面的網址（例如：https://tixcraft.com/activity/detail/...）
+  - 張數：購票張數
+  - 日期關鍵字、區域關鍵字：分號分隔多組，照頁面上的字填寫
+  - 日期排序方式、區域排序方式：沒填關鍵字時的選擇順序
 
 Step 3: 點擊網頁上的「搶票」按鈕
   系統會自動啟動搶票引擎。
@@ -101,7 +102,7 @@ Step 3: 點擊網頁上的「搶票」按鈕
 Step 4: 監控執行
   - 搶票程式會顯示執行進度與 log
   - 成功進入購票頁面時會發出音效提示（如有設定）
-  - 完成後請手動填寫驗證碼與個人資料
+  - 進入結帳頁後，請自行確認訂單並完成付款
 
 【進階使用者】
   如需直接執行搶票引擎（不透過網頁介面）：
@@ -111,8 +112,8 @@ Step 4: 監控執行
   本文件為快速參考手冊，更詳細的圖文教學請參閱：
   👉 安裝與首次執行指南
      https://github.com/bouob/tickets_hunter/blob/main/guide/installation.md
-  👉 基本設定教學
-     https://github.com/bouob/tickets_hunter/blob/main/guide/basic-settings.md
+  👉 詳細設定說明
+     https://github.com/bouob/tickets_hunter/blob/main/guide/settings-guide.md
 
 ================================================================================
                           常見問題 FAQ
@@ -124,15 +125,16 @@ A1: 請確認：
     - 防毒軟體沒有阻擋執行檔
     - 使用「以系統管理員身分執行」
 
-Q2: 出現「找不到 python310.dll」錯誤？
+Q2: 出現「找不到 python314.dll」錯誤？
 A2: _internal/ 資料夾被刪除或移動，請重新解壓縮 ZIP 檔案。
 
 Q3: 首次執行很慢？
-A3: 正常現象，ZenDriver 首次執行會自動下載 Chrome 瀏覽器（約 100-200MB）。
-    下載完成後後續執行會變快。
+A3: 電腦沒有安裝 Chrome 時，首次執行會自動下載一份（約 100-200MB）。
+    請等待下載完成，或先安裝 Google Chrome 再執行。
 
 Q4: 驗證碼辨識失敗？
-A4: ddddocr 驗證碼辨識準確率約 80-90%，失敗時請手動輸入。
+A4: 網站退回答案時，程式會重新辨識。仍然失敗時，請確認「進階設定」的
+    「自訓練模型」已啟用，或關閉「OCR」改為手動輸入。
 
 Q5: 我需要手動執行 nodriver_tixcraft.exe 嗎？
 A5: 一般不需要！只要執行 settings.exe，在網頁介面點擊「搶票」按鈕，
@@ -140,7 +142,7 @@ A5: 一般不需要！只要執行 settings.exe，在網頁介面點擊「搶票
 
 Q6: settings.json 格式錯誤導致程式無法執行？
 A6: 請使用 settings.exe（網頁版編輯器）編輯設定檔，可避免 JSON 格式錯誤。
-    或者刪除 settings.json，程式會自動重新建立範本。
+    或者刪除 settings.json，重新在設定頁存檔即可（原本的設定會消失）。
 
 Q7: 如何更新到新版本？
 A7: 從 GitHub Releases 下載最新 ZIP 檔案，解壓縮後覆蓋舊版本即可。
@@ -184,9 +186,6 @@ Issue Tracker:
 📚 線上完整文件與教學:
   - 安裝與首次執行指南（詳細圖文教學）
     https://github.com/bouob/tickets_hunter/blob/main/guide/installation.md
-
-  - 基本設定教學（網址、票數、關鍵字設定）
-    https://github.com/bouob/tickets_hunter/blob/main/guide/basic-settings.md
 
   - 關鍵字與回退機制（理解搶票邏輯）
     https://github.com/bouob/tickets_hunter/blob/main/guide/keyword-mechanism.md

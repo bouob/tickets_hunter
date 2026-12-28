@@ -131,7 +131,7 @@ docs/03-mechanisms/
 **文件**：[07-captcha-handling.md](./07-captcha-handling.md)
 
 **核心技術**：
-- ddddocr OCR 引擎（圖形驗證碼辨識）
+- 專案內建的 OCR 引擎 `ocr_engine`（圖形驗證碼辨識）
 - 問答比對引擎（KKTIX 問答式驗證碼）
 - 自動答題機制（KKTIX, v2.0+）
 - fail_list 機制（避免重複錯誤答案）
@@ -460,7 +460,7 @@ else:
 
 - 📖 [Zendriver API 指南](../06-api-reference/zendriver_api_guide.md) - 瀏覽器自動化主要參考
 - 📋 [CDP 協定參考](../06-api-reference/cdp_protocol_reference.md) - Chrome DevTools Protocol
-- 📋 [ddddocr API 指南](../06-api-reference/ddddocr_api_guide.md) - OCR 引擎
+- 📋 [OCR 引擎 API 指南](../06-api-reference/ddddocr_api_guide.md) - `ocr_engine` 用法
 - 📋 [NoDriver API 指南（已棄用）](../06-api-reference/nodriver_api_guide.md) - 遷移前參考，勿直接照抄
 
 ### 測試與除錯

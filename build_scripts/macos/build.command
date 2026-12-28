@@ -20,10 +20,10 @@ echo "Tickets Hunter -- macOS build"
 echo "Project: $ROOT"
 echo
 
-# ddddocr declares Requires-Python <3.13 and Pillow 13 / tornado 6.6 need
-# >=3.11; 3.12 is untested here. Use 3.11 rather than whatever python3 points at.
+# requirement.txt is built and tested on Python 3.14: numpy 2.5 needs >=3.12 and
+# onnxruntime 1.32 has no 3.15 wheels. Use 3.14 rather than whatever python3 points at.
 PY=""
-for candidate in python3.11; do
+for candidate in python3.14; do
     if command -v "$candidate" >/dev/null 2>&1; then
         PY="$candidate"
         break
@@ -31,15 +31,15 @@ for candidate in python3.11; do
 done
 
 if [ -z "$PY" ]; then
-    echo "ERROR: need Python 3.11 (3.11.9 recommended)."
+    echo "ERROR: need Python 3.14 (3.14.11 recommended)."
     echo
-    echo "  brew install python@3.11"
+    echo "  brew install python@3.14"
     echo
     echo "Found on PATH:"
     command -v python3 >/dev/null 2>&1 && python3 --version || echo "  no python3"
     echo
-    echo "3.12 is untested and 3.13+ does not work: ddddocr declares"
-    echo "Requires-Python <3.13."
+    echo "requirement.txt is verified on Python 3.14 only; other versions"
+    echo "are untested."
     read -r _ 2>/dev/null || true
     exit 1
 fi

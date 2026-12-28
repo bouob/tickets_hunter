@@ -1,7 +1,7 @@
 # 機制 02：身份認證 (Stage 2)
 
 **文件說明**：說明搶票系統各平台的登入機制，包含 Cookie 注入、帳密登入與 OAuth 流程
-**最後更新**：2026-12-05
+**最後更新**：2026-12-28
 
 ---
 
@@ -210,19 +210,34 @@ viewport 內。按鈕在摺線以下時 rect 仍會回傳值，對那個座標�
 **設定來源**：`config_dict["accounts"]["fami_account"]` / `fami_password`
 **實作位置**：`src/platforms/famiticket.py`（nodriver_fami_login）
 
-### KHAM / ticket.com.tw / UDN
+### KHAM / ticket.com.tw
 
 `nodriver_kham_login()` 處理 KHAM 系列登入，特點是需要 OCR 驗證碼：
 
 1. 填寫 `#ACCOUNT`（帳號）與密碼欄位
-2. 使用 `ddddocr` OCR 辨識驗證碼圖片
+2. 使用專案內建的 OCR 模組（`ocr_engine`）辨識驗證碼圖片
 3. 填入驗證碼並送出
 
 驗證碼答錯時，頁面只換新圖並清空 `#CHK`，密碼欄保留原值。因此密碼欄已有值也視為已填好，`#CHK` 滿 4 碼就再按登入；同一張圖配同一個答案只送一次。`#CHK` 若已由通用 OCR（`nodriver_kham_captcha`）填好，登入流程不再重複辨識。細節見 `docs/04-implementation/platform-examples/kham-reference.md`「登入頁驗證碼重試」。
 
-UDN 為半自動登入：程式填寫帳密，但 reCAPTCHA 圖片驗證需使用者手動完成。
-
 **實作位置**：`src/platforms/kham.py`（nodriver_kham_login）
+
+### UDN（登入彈窗）
+
+UDN 每一頁都帶登入彈窗 `#yd_login`（`#ID`、`#password`、`#MasterLogin_CHK`），由 `nodriver_udn_login()` 處理。首頁與選位頁都會呼叫，每次只做一步，還沒登入就等下一輪：
+
+1. 站方變數 `_ul` 不是 `'0'` 即為已登入
+2. 彈窗沒開才呼叫 `doLoginRWD()`。每次開啟都會換一張驗證碼圖，已開啟時不可重複呼叫
+3. 填入帳號密碼，已有內容的欄位不覆寫
+4. 站方變數 `chkType` 為 `'1'` 時是 4 碼圖片驗證碼：OCR 辨識 `#masterlogin_chk_pic`，讀到的不是 4 碼就換一張圖，是 4 碼才填入並呼叫 `doLogin()`
+5. `chkType` 為 `'2'` 時是 reCAPTCHA：程式只勾選方塊，圖片題與登入由使用者完成
+
+驗證碼答錯最多送出 5 次（`CONST_UDN_LOGIN_MAX_TRIES`）。帳號或密碼錯誤等其他拒絕只送一次就停止自動登入，避免鎖帳號。沒開 OCR，或使用者已在驗證碼欄打字時，程式不填也不送出。
+
+> 尚未用真實帳號測試，OCR 對 UDN 驗證碼的準確率也還沒量過。
+
+**設定來源**：`config_dict["accounts"]["udn_account"]` / `udn_password`
+**實作位置**：`src/platforms/kham.py`（nodriver_udn_login）
 
 ### 中職售票（登入彈窗）
 
@@ -255,9 +270,16 @@ UDN 為半自動登入：程式填寫帳密，但 reCAPTCHA 圖片驗證需使�
 
 `nodriver_ticketplus_account_auto_fill()` 的流程：
 
+帳號和密碼都有填才會自動登入，由 `is_ticketplus_account_configured()` 統一判定。任一欄空白時，程式直接開活動頁，由使用者手動登入。
+
 1. 檢查 Cookie 中是否已有 `user` Cookie（`nodriver_ticketplus_is_signin()`）
 2. 若未登入，點擊帳號圖示開啟登入表單
-3. 呼叫 `nodriver_ticketplus_account_sign_in()` 填寫帳密並送出
+3. 等登入視窗的欄位與區碼出現（最多 3 秒），再由 `nodriver_ticketplus_account_sign_in()` 填寫帳密
+4. 登入視窗有驗證碼時（2026-12 起），`_ticketplus_read_captcha()` 直接從 SVG 的筆畫讀出 4 個字母並填入，不經過 OCR 模型。「OCR」關閉或讀不出來時，由使用者自行輸入
+5. 區碼為 `+886` 時自動送出；其他區碼或讀不到區碼時只填寫，由使用者自行按登入
+6. 驗證碼錯誤時換新圖重試，最多送出 5 次。帳號密碼錯誤時只送一次就停下，避免帳號被鎖
+
+未登入時開購票頁，網站會退回活動頁並跳出登入視窗。`_ticketplus_handle_login_dialog()` 在視窗開著時讓主迴圈停住：能自動登入就在視窗裡登入，否則等使用者手動登入，不再重開購票頁。
 
 **實作位置**：`src/platforms/ticketplus.py`（nodriver_ticketplus_is_signin、nodriver_ticketplus_account_auto_fill）
 

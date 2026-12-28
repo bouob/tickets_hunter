@@ -1,7 +1,7 @@
 # 機制 18：通用 OCR 模型選擇（跨階段）
 
 **文件說明**：說明驗證碼 OCR 的雙模型（universal / tixcraft_tm）自訓練架構、依平台自動選模型的決策邏輯，以及找不到模型時回退官方 ddddocr 的機制
-**最後更新**：2026-06-14
+**最後更新**：2026-12-25
 
 ---
 
@@ -11,8 +11,10 @@ Stage 7（驗證碼處理）的圖形驗證碼辨識，預設使用專案**自�
 
 - **輸入**：驗證碼圖片（base64 / bytes）
 - **輸出**：辨識字串
-- **關鍵技術**：`ddddocr` 載入自訓練 ONNX 權重 + 自訂字元集；依平台首頁自動挑模型；模型缺失時回退官方 ddddocr
+- **關鍵技術**：專案內建的 `src/ocr_engine.py`（底層為 onnxruntime）載入自訓練 ONNX 權重 + 自訂字元集；依平台首頁自動挑模型；模型缺失時回退官方 ddddocr
 - **優先度**：🟡 P2 — 影響辨識準確率，非阻斷流程（有回退）
+
+**不再相依 `ddddocr` 套件。** 2026-12 起由 `src/ocr_engine.py` 的 `CaptchaOcr` 負責辨識，輸出與 ddddocr 1.5.6 逐字相同。本文所稱「官方 ddddocr」指專案內附的兩個內建模型，源自 ddddocr 1.5.6（MIT 授權，聲明見 `src/ocr_models/LICENSE`）：`src/ocr_models/default/`（`beta=False`）與 `src/ocr_models/beta/`（`beta=True`）。
 
 兩個自訓練模型：
 
@@ -37,7 +39,7 @@ OCR 建立集中於兩個工廠函式，符合「OCR 工廠屬 `nodriver_common.
 use_universal == False        → return None
 path 為空                     → return None
 path/custom.onnx 或 charsets.json 不存在 → 記 log，return None
-否則 → ddddocr.DdddOcr(det=False, ocr=False, import_onnx_path=..., charsets_path=...)
+否則 → ocr_engine.CaptchaOcr(import_onnx_path=..., charsets_path=...)
 ```
 
 回傳 `None` 代表「不用自訓練模型」，由呼叫端回退官方 ddddocr。
@@ -66,8 +68,8 @@ path/custom.onnx 或 charsets.json 不存在 → 記 log，return None
 if config_dict["ocr_captcha"]["enable"]:
     ocr = create_ocr_for_platform(config_dict)   # 依 homepage 自動挑模型
     if ocr is None:                              # 未啟用 / 模型缺失
-        ocr = ddddocr.DdddOcr(show_ad=False, beta=config_dict["ocr_captcha"]["beta"])
-        ocr.set_ranges(1)                         # 回退官方模型才需限定字元集
+        ocr = ocr_engine.CaptchaOcr(beta=config_dict["ocr_captcha"]["beta"])   # 內建模型
+        ocr.set_ranges(1)                         # 只記錄預期字元，不影響辨識結果
 ```
 
 因為 `create_ocr_for_platform` 已依 homepage 決定模型，非 TixCraft 家族平台（如 KHAM）在此即取得 universal 實例，再經參數傳入（如 `nodriver_kham_auto_ocr(tab, config_dict, ocr, ...)`）。
@@ -79,11 +81,16 @@ if config_dict["ocr_captcha"]["enable"]:
 | 平台 | 取得模型方式 | 實際模型 | 回退（模型缺失） |
 |------|-------------|---------|-----------------|
 | **TixCraft / Ticketmaster.sg / indievox** | 主迴圈 `create_ocr_for_platform` | tixcraft_tm（缺則 universal） | 官方 ddddocr + `set_ranges(1)` |
-| **iBon** | 驗證碼流程內直接 `create_universal_ocr` | universal | 官方 ddddocr + `set_ranges(0)` |
+| **iBon** | 第一個 iBon 頁面呼叫 `_get_captcha_ocr` 載入，之後重複使用，OCR 設定變更才重載 | universal | 官方 ddddocr + `set_ranges(0)` |
 | **KHAM** | 主迴圈傳入的 OCR 實例 | universal | 同主迴圈回退 |
-| **FunOne** | **不使用自訓練模型** | 官方 ddddocr（硬編） | — |
+| **中職與籃球售票**（味全龍、中信兄弟、中信特攻、富邦悍將、臺北富邦勇士） | 主迴圈傳入的 OCR 實例 | universal | 同主迴圈回退，答案轉大寫後才填入 |
+| **FunOne** | 第一個 FunOne 頁面呼叫 `_get_captcha_ocr` 載入，之後重複使用；改 OCR 設定要重新啟動 | universal | 官方 ddddocr（固定 `beta=False`）+ `set_ranges(5)` |
 
-**FunOne 為刻意例外**：`src/platforms/funone.py` 永遠以官方 `ddddocr.DdddOcr(beta=False)` + `set_ranges(5)` 建立並快取於模組 `_state`，即使啟用通用模型也不採用——因 FunOne 驗證碼為大寫英數，通用模型實測準確率不足。
+**啟動暖機**：主迴圈載入模型後呼叫 `nodriver_common.warm_up_ocr` 讀一張空白圖，iBon 與 FunOne 在第一個頁面載入時也會執行，避免第一張驗證碼多等約 40 毫秒。
+
+**FunOne 只填 5 碼的結果**：網站驗證碼固定 5 碼。辨識結果不是 5 碼就換一張圖重讀，最多 5 次，仍不成功則交給使用者。
+
+**FunOne 的回退不看 `beta`**：關閉通用模型或找不到檔案時，`src/platforms/funone.py` 固定用內建預設模型 `ocr_engine.CaptchaOcr(beta=False)` + `set_ranges(5)`，不受 `ocr_captcha.beta` 影響。
 
 ---
 
@@ -91,11 +98,11 @@ if config_dict["ocr_captcha"]["enable"]:
 
 ```
 工廠函式回傳 None
-   → 呼叫端建立 ddddocr.DdddOcr(beta=ocr_captcha.beta)
-   → 呼叫 set_ranges(N) 限定字元集
+   → 呼叫端建立 ocr_engine.CaptchaOcr(beta=ocr_captcha.beta)
+   → 呼叫 set_ranges(N) 記錄預期字元集
 ```
 
-`set_ranges(N)` **僅在回退到官方 ddddocr 時生效**；自訓練模型的字元集由 `charsets.json` 決定，無需此呼叫。各平台的 N 值（ddddocr 內建範圍）：
+`set_ranges(N)` **只記錄預期的字元範圍，不會過濾辨識結果**。ddddocr 1.5.6 只把範圍用在機率輸出，而本專案從未使用該輸出，所以這些呼叫過去也沒有過濾過答案；`CaptchaOcr.set_ranges` 保留同樣的行為，呼叫留著是為了標明各平台預期的字元。自訓練模型的字元集由 `charsets.json` 決定，無需此呼叫。各平台的 N 值（ddddocr 內建範圍）：
 
 | 平台 | `set_ranges` | 字元範圍 | 依據 |
 |------|-------------|---------|------|
@@ -116,7 +123,7 @@ if config_dict["ocr_captcha"]["enable"]:
 | `use_universal` | `true` | **自訓練模型總開關**，關閉則一律用官方 ddddocr |
 | `path` | `assets/model/universal` | 模型目錄；非預設值視為使用者自訂路徑 |
 
-**UI 名稱**：設定頁的「**自訓練模型**」開關（對應 `ocr_captcha.use_universal`）。說明文字：「使用內建通用模型（準確率 99%+），停用改回官方 ddddocr」。勾選時自動把路徑欄填回 `assets/model/universal`，取消勾選則清空。
+**UI 名稱**：設定頁的「**自訓練模型**」開關（對應 `ocr_captcha.use_universal`）。說明文字：「使用內附的自訓練模型（離線測試準確率超過 99%），停用則改用內建模型」。勾選時自動把路徑欄填回 `assets/model/universal`，取消勾選則清空。
 
 **遷移**：舊鍵 `advanced.ocr_model_path` 由 `migrate_config()` 搬移為 `ocr_captcha.path`。
 
@@ -126,15 +133,15 @@ if config_dict["ocr_captcha"]["enable"]:
 
 ### Q1：universal 與 tixcraft_tm 差在哪？
 
-tixcraft_tm 是專為 TixCraft / Ticketmaster.sg 字型訓練的較大模型，這些平台會自動採用；其餘平台用涵蓋面較廣的 universal。兩者皆自訓練 ONNX，準確率均高於官方 ddddocr。
+tixcraft_tm 只認 TixCraft / Ticketmaster.sg 的小寫字母驗證碼，這些平台會自動採用；其餘平台用涵蓋面較廣的 universal。兩者皆自訓練 ONNX，準確率均高於官方 ddddocr。
 
 ### Q2：辨識結果變成亂碼怎麼辦？
 
 於設定頁關閉「自訓練模型」改回官方 ddddocr 測試。若官方模型正常而自訓練異常，可能是模型檔損毀或字元集不符，回報並附驗證碼樣本。
 
-### Q3：為什麼 FunOne 不用自訓練模型？
+### Q3：FunOne 也用自訓練模型嗎？
 
-FunOne 驗證碼為大寫英數，通用模型實測準確率不足，因此硬編為官方 ddddocr + `set_ranges(5)`，不受 `use_universal` 影響。
+是。舊的通用模型讀 FunOne 不夠準，所以過去固定用官方 ddddocr。2026-12-24 換成多平台混合模型後，離線讀 1,090 張 FunOne 保留圖對 99.4%（內建模型 32.3%），改為與 iBon 相同，受 `use_universal` 控制。
 
 ### Q4：我可以用自己訓練的模型嗎？
 
@@ -146,7 +153,7 @@ FunOne 驗證碼為大寫英數，通用模型實測準確率不足，因此硬�
 
 - [Stage 7：驗證碼處理](./07-captcha-handling.md) - OCR 在搶票流程中的使用
 - [16-yii2-captcha-hash.md](./16-yii2-captcha-hash.md) - TixCraft / Ticketmaster.sg 的答案預驗證（搭配 tixcraft_tm）
-- [ddddocr API 指南](../06-api-reference/ddddocr_api_guide.md) - ddddocr 用法
+- [OCR 引擎 API 指南](../06-api-reference/ddddocr_api_guide.md) - `ocr_engine.CaptchaOcr` 用法
 - [程式碼結構分析](../02-development/structure.md) - 函式索引
 
 ---
@@ -155,4 +162,7 @@ FunOne 驗證碼為大寫英數，通用模型實測準確率不足，因此硬�
 
 | 版本 | 日期 | 變更內容 |
 |------|------|---------|
+| v1.3 | 2026-12-25 | 中職與籃球售票改用 universal，不再依主機名稱選內建模型 |
+| v1.2 | 2026-12-24 | 兩個自訓練模型改為不受底色影響的版本；新增啟動暖機，iBon 與 FunOne 提前載入模型 |
+| v1.1 | 2026-12-22 | 改用專案內建的 `ocr_engine.CaptchaOcr`，不再相依 ddddocr 套件；更正 `set_ranges` 的實際作用 |
 | v1.0 | 2026-06-14 | 初版：補記通用 / tixcraft_tm 雙模型自動選擇機制（commit ee89ffbc、87f92a52） |

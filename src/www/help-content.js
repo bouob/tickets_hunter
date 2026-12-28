@@ -15,8 +15,8 @@ const HELP_CONTENT = {
           <tr><td>TixCraft</td><td><code>https://tixcraft.com/activity/detail/...</code></td></tr>
           <tr><td>KKTIX</td><td><code>https://kktix.com/events/...</code></td></tr>
           <tr><td>TicketPlus</td><td><code>https://ticketplus.com.tw/activity/...</code></td></tr>
-          <tr><td>iBon</td><td><code>https://tickets.ibon.com.tw/event/...</code></td></tr>
-          <tr><td>FamiTicket</td><td><code>https://ticket.Family.com.tw/...</code></td></tr>
+          <tr><td>iBon</td><td><code>https://ticket.ibon.com.tw/ActivityInfo/Details/...</code></td></tr>
+          <tr><td>FamiTicket</td><td><code>https://www.famiticket.com.tw/...</code></td></tr>
         </tbody>
       </table>
       <p class="mb-0 text-muted small">提示：直接從瀏覽器網址列複製活動頁面 URL 貼入即可。</p>`,
@@ -131,24 +131,6 @@ const HELP_CONTENT = {
     link: null
   },
 
-  max_dwell_time: {
-    title: 'KKTIX 購票最長停留',
-    short: '在 KKTIX 訂單頁面的最大停留秒數（預設：90 秒）',
-    detail: `
-      <p>設定程式在 KKTIX 訂單填寫頁面的最長等待時間（單位：秒）。</p>
-      <p>超過此時間後，程式會自動送出訂單，避免因頁面逾時而失去搶到的票。</p>
-      <table class="table table-sm table-bordered">
-        <thead><tr><th>值</th><th>說明</th></tr></thead>
-        <tbody>
-          <tr><td><code>90</code>（預設）</td><td>90 秒後自動送出</td></tr>
-          <tr><td>較大值</td><td>給更多時間人工確認訂單資訊</td></tr>
-          <tr><td>較小值</td><td>更快送出，但可能在未填完前送出</td></tr>
-        </tbody>
-      </table>
-      <p class="text-muted small mb-0">僅適用 KKTIX 平台。若有自動填寫功能，30-60 秒通常已足夠。</p>`,
-    link: null
-  },
-
   play_ticket_sound: {
     title: '有票時播放音效',
     short: '程式選到票時播放提示音（預設：開啟）',
@@ -217,23 +199,24 @@ const HELP_CONTENT = {
 
   ocr_model_path: {
     title: '自訂 OCR 模型',
-    short: '指定自訓練 OCR 模型的資料夾路徑（目前僅支援 Ticketmaster）',
+    short: '指定 OCR 模型的資料夾路徑（預設：assets/model/universal）',
     detail: `
       <p>填入包含自訓練 OCR 模型的資料夾路徑。</p>
       <p><strong>資料夾內需包含：</strong></p>
       <ul>
         <li><code>custom.onnx</code> — ONNX 格式模型</li>
-        <li><code>charsets.json</code> — 字符集定義</li>
+        <li><code>charsets.json</code> — 字元集定義</li>
       </ul>
-      <p><strong>路徑範例：</strong><code>assets/ocr_model</code>（相對路徑）</p>
+      <p><strong>預設路徑：</strong><code>assets/model/universal</code>（相對路徑）。適用所有支援 OCR 的平台，需同時啟用「自訓練模型」。</p>
       <table class="table table-sm table-bordered">
         <thead><tr><th>狀況</th><th>行為</th></tr></thead>
         <tbody>
-          <tr><td>路徑未設定</td><td>使用預設 ddddocr 模型</td></tr>
-          <tr><td>檔案不存在</td><td>顯示警告，自動改用預設模型</td></tr>
+          <tr><td>維持預設路徑</td><td>依平台自動選用內附的自訓練模型</td></tr>
+          <tr><td>檔案不存在</td><td>改用內建模型（準確率較低）</td></tr>
+          <tr><td>路徑留空</td><td>拓元家族仍會自動選用內附模型，其他平台改用內建模型</td></tr>
         </tbody>
       </table>
-      <p class="text-warning-emphasis small mb-0"><strong>注意：</strong>目前僅 Ticketmaster 平台支援此設定。</p>`,
+      <p class="text-warning-emphasis small mb-0"><strong>注意：</strong>一般使用者請保持預設，只有自己訓練了模型才需要修改。</p>`,
     link: null
   },
 
@@ -241,22 +224,22 @@ const HELP_CONTENT = {
 
   tixcraft_sid: {
     title: '拓元家族 Cookie',
-    short: '填入已登入的拓元/iVIS/拓聚 Session Cookie',
+    short: '填入已登入的拓元／iNDIEVOX／Ticketmaster Session Cookie',
     detail: `
-      <p>填入後程式可跳過登入頁面直接搶票。適用平台：<strong>TixCraft（拓元）</strong>、<strong>iVIS</strong>、<strong>拓聚 TicketPlus</strong>。</p>
+      <p>填入後程式可跳過登入頁面直接搶票。適用平台：<strong>TixCraft（拓元）</strong>、<strong>iNDIEVOX</strong>、<strong>Ticketmaster（新加坡、菲律賓）</strong>。各站的 Cookie 不能互用，請從您要搶票的網站取得。</p>
       <p><strong>取得步驟（Chrome）：</strong></p>
       <ol>
-        <li>在瀏覽器登入 TixCraft</li>
+        <li>在瀏覽器登入要搶票的網站</li>
         <li>按 <code>F12</code> 開啟開發人員工具</li>
-        <li>點選「Application」→「Cookies」→ 選擇 tixcraft.com</li>
-        <li>找到 <code>TIXUISID</code>（或 <code>IVUISID</code> / <code>TIXPUISID</code>）</li>
+        <li>點選「Application」→「Cookies」→ 選擇該網站的網址</li>
+        <li>找到該站的 Cookie：TixCraft 為 <code>TIXUISID</code>、iNDIEVOX 為 <code>IVUISID</code>、Ticketmaster 新加坡／菲律賓為 <code>TIXPUISID</code></li>
         <li>複製 Value 欄位的值貼入此處</li>
       </ol>
       <p class="text-warning-emphasis small mb-0"><strong>注意：</strong>正確的 TIXUISID 不應以 "g." 開頭。若以 "g." 開頭，表示您複製了錯誤的值。</p>`,
     faq: [
       {
         q: 'Cookie 過期後怎辦？',
-        a: '重新登入 TixCraft 後，再次取得新的 Cookie 值更新到此處即可。Cookie 通常有效期約數天至數週。'
+        a: '重新登入該網站後，再次取得新的 Cookie 值更新到此處即可。Cookie 通常有效期約數天至數週。'
       }
     ],
     link: null
@@ -269,9 +252,9 @@ const HELP_CONTENT = {
       <p>填入後程式可跳過 ibon 售票網登入流程。</p>
       <p><strong>取得步驟（Chrome）：</strong></p>
       <ol>
-        <li>在瀏覽器登入 ibon 售票網（tickets.ibon.com.tw）</li>
+        <li>在瀏覽器登入 ibon 售票網（ticket.ibon.com.tw）</li>
         <li>按 <code>F12</code> 開啟開發人員工具</li>
-        <li>點選「Application」→「Cookies」→ 選擇 tickets.ibon.com.tw</li>
+        <li>點選「Application」→「Cookies」→ 選擇 ticket.ibon.com.tw</li>
         <li>找到 <code>ibonqware</code></li>
         <li>複製 Value 欄位的值貼入此處</li>
       </ol>`,
@@ -282,12 +265,12 @@ const HELP_CONTENT = {
     title: 'FunOne Cookie',
     short: '填入已登入的 FunOne 售票 Session Cookie',
     detail: `
-      <p>填入後程式可跳過 FunOne 售票網登入流程（funone.com.tw）。</p>
+      <p>填入後程式可跳過 FunOne 售票網登入流程（tickets.funone.io）。</p>
       <p><strong>取得步驟（Chrome）：</strong></p>
       <ol>
         <li>在瀏覽器登入 FunOne 售票網</li>
         <li>按 <code>F12</code> 開啟開發人員工具</li>
-        <li>點選「Application」→「Cookies」→ 選擇 funone.com.tw</li>
+        <li>點選「Application」→「Cookies」→ 選擇 tickets.funone.io</li>
         <li>找到 <code>ticket_session</code></li>
         <li>複製 Value 欄位的值貼入此處</li>
       </ol>`,
@@ -303,7 +286,7 @@ const HELP_CONTENT = {
       <ol>
         <li>在瀏覽器登入 FANSI GO</li>
         <li>按 <code>F12</code> 開啟開發人員工具</li>
-        <li>點選「Application」→「Cookies」→ 選擇 fansigo.com</li>
+        <li>點選「Application」→「Cookies」→ 選擇 go.fansi.me</li>
         <li>找到 <code>FansiAuthInfo</code></li>
         <li>複製 Value 欄位的值貼入此處</li>
       </ol>
@@ -383,11 +366,11 @@ const HELP_CONTENT = {
         <tbody>
           <tr><td><code>0</code></td><td>停用自動刷新</td></tr>
           <tr><td><code>3</code></td><td>每 3 秒重新整理一次</td></tr>
-          <tr><td><code>5</code>（建議）</td><td>每 5 秒重新整理，平衡速度與負載</td></tr>
+          <tr><td><code>5</code>（預設）</td><td>每 5 秒重新整理一次</td></tr>
         </tbody>
       </table>
       <p><strong>區間刷新：</strong>勾選後，此欄位是秒數下限，後方輸入框是上限，每次等待都在區間內重新隨機取值。例如下限 <code>8</code>、上限 <code>12</code>，每次等待 8 到 12 秒。下限必須大於 0，上限必須大於下限，否則無法儲存。平均間隔是（下限 + 上限）÷ 2，上限越大，平均刷新越慢。</p>
-      <p class="text-warning-emphasis small mb-0"><strong>注意：</strong>TixCraft 等平台偵測到過於頻繁的刷新可能觸發限制，建議不要低於 3 秒。</p>`,
+      <p class="text-warning-emphasis small mb-0"><strong>注意：</strong>刷新過於頻繁可能被網站暫時封鎖。拓元家族建議 8 秒以上，其他平台建議不要低於 3 秒。</p>`,
     link: null
   },
 
@@ -449,7 +432,7 @@ const HELP_CONTENT = {
       },
       {
         q: '開啟後有哪些風險？',
-        a: '網站比較容易辨識出這是自動化瀏覽器，例如螢幕尺寸固定為 800×600。搶票成功時，只有拓元家族、KKTIX、ibon、寬宏家族會另外用系統瀏覽器開啟訂單頁；其他平台成功後看不到頁面，只能靠音效與通知。系統瀏覽器沒有搶票瀏覽器的登入狀態，開啟的訂單頁可能需要重新登入。'
+        a: '網站比較容易辨識出這是自動化瀏覽器。搶票成功時，只有拓元家族、KKTIX、ibon、寬宏家族會另外用系統瀏覽器開啟訂單頁；其他平台成功後看不到頁面，只能靠音效與通知。系統瀏覽器沒有搶票瀏覽器的登入狀態，開啟的訂單頁可能需要重新登入。'
       }
     ],
     link: null
@@ -457,22 +440,22 @@ const HELP_CONTENT = {
 
   verbose: {
     title: '輸出除錯訊息',
-    short: '在輸出視窗顯示詳細操作紀錄（預設：關閉）',
+    short: '在輸出視窗顯示詳細操作紀錄（預設：開啟）',
     detail: `
       <table class="table table-sm table-bordered mb-3">
         <thead><tr><th>狀態</th><th>行為</th></tr></thead>
         <tbody>
           <tr>
-            <td><span class="badge bg-secondary">關閉（預設）</span></td>
+            <td><span class="badge bg-secondary">關閉</span></td>
             <td>只顯示重要訊息（搶票成功、錯誤等）</td>
           </tr>
           <tr>
-            <td><span class="badge bg-info text-dark">開啟</span></td>
+            <td><span class="badge bg-info text-dark">開啟（預設）</span></td>
             <td>輸出每個操作步驟的詳細資訊，含時間戳</td>
           </tr>
         </tbody>
       </table>
-      <p class="text-muted small mb-0">提示：排查問題時建議開啟，正常搶票時可關閉以減少輸出干擾。</p>`,
+      <p class="text-muted small mb-0">提示：排查或回報問題時請保持開啟，覺得輸出太多時可關閉。</p>`,
     link: null
   },
 
@@ -543,7 +526,7 @@ const HELP_CONTENT = {
 
   ocr_captcha_enable: {
     title: 'OCR 驗證碼辨識',
-    short: '啟用 OCR 自動辨識文字驗證碼（預設：關閉）',
+    short: '啟用 OCR 自動辨識文字驗證碼（預設：開啟）',
     detail: `
       <p>開啟後，程式會使用 OCR 模型自動辨識文字驗證碼，並自動填入答案。</p>
       <table class="table table-sm table-bordered">
@@ -553,11 +536,11 @@ const HELP_CONTENT = {
           <tr><td><span class="badge bg-success">開啟</span></td><td>自動辨識並填入驗證碼</td></tr>
         </tbody>
       </table>
-      <p class="text-muted small mb-0">目前支援 TixCraft、iBon、KHAM 等平台的文字驗證碼。</p>`,
+      <p class="text-muted small mb-0">支援拓元家族（含 Ticketmaster）、ibon、寬宏、年代、UDN、中職與籃球售票、FunOne 的文字驗證碼。</p>`,
     faq: [
       {
         q: '辨識不準確時怎麼辦？',
-        a: '可嘗試關閉 OCR 改為人工輸入，或查看是否有對應平台的自訓練模型可使用。'
+        a: '先確認「自訓練模型」已啟用。仍不準確時，可關閉 OCR 改為人工輸入。'
       }
     ],
     link: null
@@ -565,25 +548,26 @@ const HELP_CONTENT = {
 
   ocr_captcha_force_submit: {
     title: 'OCR 自動送出',
-    short: 'OCR 辨識後不等待確認直接送出（預設：關閉）',
+    short: 'OCR 辨識後不等待確認直接送出（預設：開啟）',
     detail: `
       <table class="table table-sm table-bordered mb-3">
         <thead><tr><th>狀態</th><th>行為</th></tr></thead>
         <tbody>
           <tr>
-            <td><span class="badge bg-secondary">關閉（預設）</span></td>
-            <td>OCR 辨識後填入答案，仍等待人工確認後送出</td>
+            <td><span class="badge bg-secondary">關閉</span></td>
+            <td>填好張數、座位與驗證碼後，停在送出或加入購物車前，由你確認後按下按鈕；沒有驗證碼的頁面也一樣</td>
           </tr>
           <tr>
-            <td><span class="badge bg-warning text-dark">開啟</span></td>
+            <td><span class="badge bg-warning text-dark">開啟（預設）</span></td>
             <td>辨識完成立即自動送出，不等待任何確認</td>
           </tr>
         </tbody>
-      </table>`,
+      </table>
+      <p class="text-muted small mb-0">停住後不會覆寫你改過的驗證碼；重新載入頁面，或網站退回答案時才會重填。登入不受此開關影響。</p>`,
     faq: [
       {
         q: '辨識錯誤後自動送出會怎樣？',
-        a: '大多數平台會顯示驗證碼錯誤，程式會重新嘗試。不會造成永久性失敗，但會浪費一次嘗試機會。確認辨識準確率穩定後再開啟此選項。'
+        a: '大多數平台會顯示驗證碼錯誤，程式會重新嘗試。不會造成永久性失敗，但會浪費一次嘗試機會。想自己核對答案再送出，請關閉此選項。'
       }
     ],
     link: null
@@ -746,37 +730,24 @@ const HELP_CONTENT = {
 
   show_timestamp: {
     title: '顯示時間戳記',
-    short: '在每行輸出前加上 [HH:MM:SS] 時間標記',
+    short: '在每行輸出前加上 [HH:MM:SS] 時間標記（預設：開啟）',
     detail: `
       <p>啟用後，程式的每一行輸出都會加上時間戳記，方便追蹤搶票流程的時間點。</p>
       <table class="table table-sm table-bordered">
         <thead><tr><th>狀態</th><th>輸出格式</th></tr></thead>
         <tbody>
           <tr>
-            <td><span class="badge bg-secondary">關閉（預設）</span></td>
+            <td><span class="badge bg-secondary">關閉</span></td>
             <td><code>[DATE] found: 2024-12-31</code></td>
           </tr>
           <tr>
-            <td><span class="badge bg-success">開啟</span></td>
+            <td><span class="badge bg-success">開啟（預設）</span></td>
             <td><code>[09:30:15] [DATE] found: 2024-12-31</code></td>
           </tr>
         </tbody>
       </table>
       <p class="mb-0 text-muted small">適合搶票後檢視日誌、分析各步驟耗時時使用。</p>`,
     link: 'https://github.com/bouob/tickets_hunter/blob/main/guide/settings-guide.md#顯示時間戳記show_timestamp'
-  },
-
-  reset_browser_interval: {
-    title: '重新啟動瀏覽器間隔(秒)',
-    short: '定時自動重啟瀏覽器（0 = 停用）',
-    detail: `
-      <p>設定多少秒後自動重啟瀏覽器。設為 <code>0</code>（預設）則停用此功能。</p>
-      <ul>
-        <li>最小值：<strong>20 秒</strong>（低於此值會自動調整為 20）</li>
-        <li>設為 <code>0</code> — 不自動重啟</li>
-      </ul>
-      <p class="text-warning-emphasis small mb-0"><strong>注意：</strong>此設定目前主程式尚未完整實作自動重啟邏輯，建議保持預設值 <code>0</code>。</p>`,
-    link: 'https://github.com/bouob/tickets_hunter/blob/main/guide/settings-guide.md#重新啟動瀏覽器間隔秒reset_browser_interval'
   },
 
   proxy_server_port: {
@@ -815,7 +786,7 @@ const HELP_CONTENT = {
           </tr>
         </tbody>
       </table>
-      <p><strong>支援平台：</strong>iBon、年代（Ticket）、KHAM、Ticketmaster</p>
+      <p><strong>支援平台：</strong>ibon、寬宏、年代、UDN、中職與籃球售票</p>
       <p class="mb-0 text-muted small">適合多人同行但不在意座位是否相鄰的情況。</p>`,
     link: 'https://github.com/bouob/tickets_hunter/blob/main/guide/settings-guide.md#停用相鄰座位disable_adjacent_seat'
   },
@@ -893,17 +864,17 @@ const HELP_CONTENT = {
           </tr>
           <tr>
             <td><code>NonBrowser</code></td>
-            <td>啟動獨立的 NonBrowser 視窗來取得驗證碼（需搭配外部驗證碼工具使用）。</td>
+            <td>由程式另外發出 HTTP 請求下載驗證碼圖片，不會開啟其他視窗，也不需要外部工具。</td>
           </tr>
         </tbody>
       </table>
-      <p class="mb-0 text-muted small">一般情況保持 <code>canvas</code> 即可，若主瀏覽器無法正確擷取驗證碼才考慮切換為 <code>NonBrowser</code>。</p>`,
+      <p class="mb-0 text-muted small">僅拓元家族使用。一般情況保持 <code>canvas</code> 即可，擷取不到圖片時程式會自動改用 <code>NonBrowser</code>。</p>`,
     link: 'https://github.com/bouob/tickets_hunter/blob/main/guide/settings-guide.md#ocr圖片取得方式image_source'
   },
 
   ocr_captcha_use_universal: {
     title: '使用通用 OCR 模型',
-    short: '使用內建通用模型（準確率 99%+），停用改回官方 ddddocr',
+    short: '使用內附的自訓練模型（離線測試準確率超過 99%），停用則改用內建模型',
     detail: `
       <p>選擇驗證碼辨識所使用的 OCR 模型。</p>
       <table class="table table-sm table-bordered">
@@ -911,32 +882,21 @@ const HELP_CONTENT = {
         <tbody>
           <tr>
             <td><span class="badge bg-success">啟用（預設）</span></td>
-            <td>通用自訓模型（<code>assets/model/universal/</code>）</td>
+            <td>自訓練模型，依平台自動選用</td>
             <td>99%+</td>
           </tr>
           <tr>
             <td><span class="badge bg-secondary">停用</span></td>
-            <td>ddddocr 官方模型</td>
+            <td>內建模型</td>
             <td>較低</td>
           </tr>
         </tbody>
       </table>
-      <p><strong>支援平台：</strong>TixCraft、iBon、KHAM</p>
+      <p><strong>支援平台：</strong>拓元家族（含 Ticketmaster）、ibon、寬宏、年代、UDN、中職與籃球售票、FunOne</p>
       <p class="mb-0 text-muted small">建議保持啟用。若遇到辨識結果異常（如亂碼），可嘗試停用後測試。</p>`,
     link: 'https://github.com/bouob/tickets_hunter/blob/main/guide/settings-guide.md#使用通用-ocr-模型use_universal'
   },
 
-  remote_url: {
-    title: '設定介面網址',
-    short: '自動產生的設定 UI 存取網址（唯讀）',
-    detail: `
-      <p>設定介面的存取網址，由系統根據「設定介面 Port」自動產生。</p>
-      <p><strong>格式：</strong><code>http://127.0.0.1:{Port}/</code></p>
-      <p>例如，Port 為 <code>16888</code> 時，網址為 <code>http://127.0.0.1:16888/</code>。</p>
-      <p><strong>此欄位為唯讀</strong>，修改後會在下次儲存設定時被自動覆蓋。</p>
-      <p class="mb-0 text-muted small">若需要從其他腳本或工具存取設定 API，可複製此網址使用。</p>`,
-    link: 'https://github.com/bouob/tickets_hunter/blob/main/guide/settings-guide.md#設定介面網址remote_url'
-  }
 };
 
 const HELP_CONTENT_EN_META = {
@@ -952,8 +912,8 @@ const HELP_CONTENT_EN_META = {
           <tr><td>TixCraft</td><td><code>https://tixcraft.com/activity/detail/...</code></td></tr>
           <tr><td>KKTIX</td><td><code>https://kktix.com/events/...</code></td></tr>
           <tr><td>TicketPlus</td><td><code>https://ticketplus.com.tw/activity/...</code></td></tr>
-          <tr><td>iBon</td><td><code>https://tickets.ibon.com.tw/event/...</code></td></tr>
-          <tr><td>FamiTicket</td><td><code>https://ticket.Family.com.tw/...</code></td></tr>
+          <tr><td>iBon</td><td><code>https://ticket.ibon.com.tw/ActivityInfo/Details/...</code></td></tr>
+          <tr><td>FamiTicket</td><td><code>https://www.famiticket.com.tw/...</code></td></tr>
         </tbody>
       </table>
       <p class="mb-0 text-muted small">Tip: copy the event page URL directly from your browser address bar and paste it here.</p>`,
@@ -1056,22 +1016,6 @@ const HELP_CONTENT_EN_META = {
       </table>
       <p class="text-muted small mb-0">KKTIX only. Keeping this enabled is recommended to reduce delay after tickets are selected.</p>`,
   },
-  max_dwell_time: {
-    title: 'KKTIX max dwell time',
-    short: 'Maximum time to stay on the KKTIX order page, in seconds. Default: 90.',
-    detailHtml: `
-      <p>Set the maximum time that the bot stays on the KKTIX order form page before submitting automatically.</p>
-      <p>After this time is reached, the order is submitted automatically to reduce the chance of losing the tickets because the page times out.</p>
-      <table class="table table-sm table-bordered">
-        <thead><tr><th>Value</th><th>Description</th></tr></thead>
-        <tbody>
-          <tr><td><code>90</code> (default)</td><td>Submit automatically after 90 seconds</td></tr>
-          <tr><td>Higher value</td><td>Allow more time for manual review of order details</td></tr>
-          <tr><td>Lower value</td><td>Submit faster, but may submit before you finish checking the form</td></tr>
-        </tbody>
-      </table>
-      <p class="text-muted small mb-0">KKTIX only. If autofill is configured, 30-60 seconds is usually enough.</p>`,
-  },
   play_ticket_sound: {
     title: 'Play sound when tickets are found',
     short: 'Play an alert sound when tickets are selected. Default: on.',
@@ -1130,7 +1074,7 @@ const HELP_CONTENT_EN_META = {
   },
   ocr_model_path: {
     title: 'Custom OCR model',
-    short: 'Path to a self-trained OCR model folder. Currently supported only on Ticketmaster.',
+    short: 'Path to the OCR model folder. Default: assets/model/universal.',
     detailHtml: `
       <p>Enter the folder path that contains your self-trained OCR model.</p>
       <p><strong>The folder must include:</strong></p>
@@ -1138,27 +1082,28 @@ const HELP_CONTENT_EN_META = {
         <li><code>custom.onnx</code> - the ONNX model file</li>
         <li><code>charsets.json</code> - the character set definition</li>
       </ul>
-      <p><strong>Example path:</strong> <code>assets/ocr_model</code> (relative path)</p>
+      <p><strong>Default path:</strong> <code>assets/model/universal</code> (relative path). Applies to every platform that supports OCR, and requires the self-trained model option to be enabled.</p>
       <table class="table table-sm table-bordered">
         <thead><tr><th>Condition</th><th>Behavior</th></tr></thead>
         <tbody>
-          <tr><td>Path not set</td><td>Use the default ddddocr model</td></tr>
-          <tr><td>Files missing</td><td>Show a warning and automatically fall back to the default model</td></tr>
+          <tr><td>Default path kept</td><td>Pick the bundled self-trained model for the platform automatically</td></tr>
+          <tr><td>Files missing</td><td>Fall back to the built-in model (lower accuracy)</td></tr>
+          <tr><td>Path empty</td><td>The TixCraft family still picks its bundled model; other platforms use the built-in model</td></tr>
         </tbody>
       </table>
-      <p class="text-warning-emphasis small mb-0"><strong>Note:</strong> This setting is currently supported only on Ticketmaster.</p>`,
+      <p class="text-warning-emphasis small mb-0"><strong>Note:</strong> Keep the default unless you have trained your own model.</p>`,
   },
   tixcraft_sid: {
     title: 'TixCraft family cookie',
-    short: 'Paste a logged-in session cookie for TixCraft, iVIS, or TicketPlus.',
+    short: 'Paste a logged-in session cookie for TixCraft, iNDIEVOX, or Ticketmaster.',
     detailHtml: `
-      <p>With this cookie, the bot can skip the login page and start directly from an authenticated session. Supported platforms: <strong>TixCraft</strong>, <strong>iVIS</strong>, and <strong>TicketPlus</strong>.</p>
+      <p>With this cookie, the bot can skip the login page and start directly from an authenticated session. Supported platforms: <strong>TixCraft</strong>, <strong>iNDIEVOX</strong>, and <strong>Ticketmaster (Singapore, Philippines)</strong>. The cookies are not interchangeable: copy it from the site you are buying from.</p>
       <p><strong>How to get it in Chrome:</strong></p>
       <ol>
-        <li>Log in to TixCraft in your browser.</li>
+        <li>Log in to the site you are buying from.</li>
         <li>Press <code>F12</code> to open Developer Tools.</li>
-        <li>Open "Application" -> "Cookies" -> select <code>tixcraft.com</code>.</li>
-        <li>Find <code>TIXUISID</code> (or <code>IVUISID</code> / <code>TIXPUISID</code>).</li>
+        <li>Open "Application" -> "Cookies" -> select that site.</li>
+        <li>Find its cookie: <code>TIXUISID</code> for TixCraft, <code>IVUISID</code> for iNDIEVOX, <code>TIXPUISID</code> for Ticketmaster Singapore/Philippines.</li>
         <li>Copy the Value field and paste it here.</li>
       </ol>
       <p class="text-warning-emphasis small mb-0"><strong>Note:</strong> A correct <code>TIXUISID</code> should not start with <code>g.</code>. If it does, you copied the wrong value.</p>`,
@@ -1176,9 +1121,9 @@ const HELP_CONTENT_EN_META = {
       <p>With this cookie, the bot can skip the iBon login flow.</p>
       <p><strong>How to get it in Chrome:</strong></p>
       <ol>
-        <li>Log in to the iBon ticketing site (<code>tickets.ibon.com.tw</code>).</li>
+        <li>Log in to the iBon ticketing site (<code>ticket.ibon.com.tw</code>).</li>
         <li>Press <code>F12</code> to open Developer Tools.</li>
-        <li>Open "Application" -> "Cookies" -> select <code>tickets.ibon.com.tw</code>.</li>
+        <li>Open "Application" -> "Cookies" -> select <code>ticket.ibon.com.tw</code>.</li>
         <li>Find <code>ibonqware</code>.</li>
         <li>Copy the Value field and paste it here.</li>
       </ol>`,
@@ -1187,12 +1132,12 @@ const HELP_CONTENT_EN_META = {
     title: 'FunOne cookie',
     short: 'Paste the logged-in session cookie for FunOne.',
     detailHtml: `
-      <p>With this cookie, the bot can skip the FunOne login flow (<code>funone.com.tw</code>).</p>
+      <p>With this cookie, the bot can skip the FunOne login flow (<code>tickets.funone.io</code>).</p>
       <p><strong>How to get it in Chrome:</strong></p>
       <ol>
         <li>Log in to the FunOne ticketing site.</li>
         <li>Press <code>F12</code> to open Developer Tools.</li>
-        <li>Open "Application" -> "Cookies" -> select <code>funone.com.tw</code>.</li>
+        <li>Open "Application" -> "Cookies" -> select <code>tickets.funone.io</code>.</li>
         <li>Find <code>ticket_session</code>.</li>
         <li>Copy the Value field and paste it here.</li>
       </ol>`,
@@ -1206,7 +1151,7 @@ const HELP_CONTENT_EN_META = {
       <ol>
         <li>Log in to FANSI GO in your browser.</li>
         <li>Press <code>F12</code> to open Developer Tools.</li>
-        <li>Open "Application" -> "Cookies" -> select <code>fansigo.com</code>.</li>
+        <li>Open "Application" -> "Cookies" -> select <code>go.fansi.me</code>.</li>
         <li>Find <code>FansiAuthInfo</code>.</li>
         <li>Copy the Value field and paste it here.</li>
       </ol>
@@ -1272,11 +1217,11 @@ const HELP_CONTENT_EN_META = {
         <tbody>
           <tr><td><code>0</code></td><td>Disable auto reload</td></tr>
           <tr><td><code>3</code></td><td>Reload every 3 seconds</td></tr>
-          <tr><td><code>5</code> (recommended)</td><td>Reload every 5 seconds for a balance between speed and load</td></tr>
+          <tr><td><code>5</code> (default)</td><td>Reload every 5 seconds</td></tr>
         </tbody>
       </table>
       <p><strong>Interval range:</strong> When checked, this field is the minimum and the box next to it is the maximum. Each wait draws a new random value from that range. For example, a minimum of <code>8</code> and a maximum of <code>12</code> waits 8 to 12 seconds each time. The minimum must be above 0 and the maximum must be greater than the minimum, or the settings cannot be saved. The average interval is (minimum + maximum) / 2, so a higher maximum means slower reloads on average.</p>
-      <p class="text-warning-emphasis small mb-0"><strong>Note:</strong> Platforms such as TixCraft may throttle or restrict overly frequent reloads. Using less than 3 seconds is not recommended.</p>`,
+      <p class="text-warning-emphasis small mb-0"><strong>Note:</strong> Reloading too often may get you blocked for a while. Use 8 seconds or more on the TixCraft family, and at least 3 seconds elsewhere.</p>`,
   },
   tixcraft_soft_block_delay: {
     title: 'TixCraft soft-block delay',
@@ -1332,28 +1277,28 @@ const HELP_CONTENT_EN_META = {
       },
       {
         q: 'What are the risks?',
-        a: 'Sites can identify an automated browser more easily, for example because the screen size is fixed at 800x600. After a successful purchase, only the tixcraft family, KKTIX, ibon and the KHAM family open the order page in your system browser; on other platforms you will not see the page and must rely on sounds and notifications. The system browser does not share the bot browser login, so the order page may ask you to sign in again.'
+        a: 'Sites can identify an automated browser more easily. After a successful purchase, only the tixcraft family, KKTIX, ibon and the KHAM family open the order page in your system browser; on other platforms you will not see the page and must rely on sounds and notifications. The system browser does not share the bot browser login, so the order page may ask you to sign in again.'
       }
     ],
   },
   verbose: {
     title: 'Verbose logs',
-    short: 'Show detailed runtime logs in the output window. Default: off.',
+    short: 'Show detailed runtime logs in the output window. Default: on.',
     detailHtml: `
       <table class="table table-sm table-bordered mb-3">
         <thead><tr><th>Status</th><th>Behavior</th></tr></thead>
         <tbody>
           <tr>
-            <td><span class="badge bg-secondary">Off (default)</span></td>
+            <td><span class="badge bg-secondary">Off</span></td>
             <td>Show only important messages such as success and errors</td>
           </tr>
           <tr>
-            <td><span class="badge bg-info text-dark">On</span></td>
+            <td><span class="badge bg-info text-dark">On (default)</span></td>
             <td>Print detailed information for each step, including timestamps</td>
           </tr>
         </tbody>
       </table>
-      <p class="text-muted small mb-0">Tip: enable this when troubleshooting. Turn it off during normal runs to reduce log noise.</p>`,
+      <p class="text-muted small mb-0">Tip: keep this on when troubleshooting or reporting a problem. Turn it off to reduce log noise.</p>`,
   },
   discord_webhook_url: {
     title: 'Discord webhook',
@@ -1414,7 +1359,7 @@ const HELP_CONTENT_EN_META = {
   },
   ocr_captcha_enable: {
     title: 'OCR captcha recognition',
-    short: 'Enable OCR-based text captcha recognition. Default: off.',
+    short: 'Enable OCR-based text captcha recognition. Default: on.',
     detailHtml: `
       <p>When enabled, the bot uses an OCR model to recognize text captchas automatically and fill in the answer.</p>
       <table class="table table-sm table-bordered">
@@ -1424,35 +1369,36 @@ const HELP_CONTENT_EN_META = {
           <tr><td><span class="badge bg-success">On</span></td><td>Recognize the captcha and fill it automatically</td></tr>
         </tbody>
       </table>
-      <p class="text-muted small mb-0">Currently supports text captchas on platforms such as TixCraft, iBon, and KHAM.</p>`,
+      <p class="text-muted small mb-0">Supports text captchas on the TixCraft family (including Ticketmaster), ibon, KHAM, Ticket.com.tw, UDN, CPBL and basketball ticketing, and FunOne.</p>`,
     faq: [
       {
         q: 'What if the recognition result is inaccurate?',
-        a: 'Try disabling OCR and entering the captcha manually, or check whether a custom model is available for that platform.'
+        a: 'First make sure the self-trained model option is enabled. If results are still wrong, disable OCR and enter the captcha manually.'
       }
     ],
   },
   ocr_captcha_force_submit: {
     title: 'OCR auto-submit',
-    short: 'Submit immediately after OCR fills the captcha, without waiting for confirmation. Default: off.',
+    short: 'Submit immediately after OCR fills the captcha, without waiting for confirmation. Default: on.',
     detailHtml: `
       <table class="table table-sm table-bordered mb-3">
         <thead><tr><th>Status</th><th>Behavior</th></tr></thead>
         <tbody>
           <tr>
-            <td><span class="badge bg-secondary">Off (default)</span></td>
-            <td>Fill the OCR result, but still wait for manual confirmation before submitting</td>
+            <td><span class="badge bg-secondary">Off</span></td>
+            <td>Fill the ticket count, seats and captcha, then stop before submitting or adding to cart so you can check and press the button. Pages without a captcha stop too</td>
           </tr>
           <tr>
-            <td><span class="badge bg-warning text-dark">On</span></td>
+            <td><span class="badge bg-warning text-dark">On (default)</span></td>
             <td>Submit immediately after OCR finishes, without waiting for any confirmation</td>
           </tr>
         </tbody>
-      </table>`,
+      </table>
+      <p class="text-muted small mb-0">While stopped, a captcha you edited is not overwritten. It is filled again only after a page reload or when the site rejects the answer. Login is not affected by this switch.</p>`,
     faq: [
       {
         q: 'What happens if OCR is wrong and auto-submit is enabled?',
-        a: 'Most platforms simply reject the captcha and let the bot try again. It usually does not cause a permanent failure, but it does waste one attempt. Enable this only after you are confident in the recognition quality.'
+        a: 'Most platforms simply reject the captcha and let the bot try again. It usually does not cause a permanent failure, but it does waste one attempt. Turn this off if you want to check the answer before submitting.'
       }
     ],
   },
@@ -1597,34 +1543,23 @@ const HELP_CONTENT_EN_META = {
   },
   show_timestamp: {
     title: 'Show timestamps',
-    short: 'Prefix each output line with a [HH:MM:SS] timestamp.',
+    short: 'Prefix each output line with a [HH:MM:SS] timestamp. Default: on.',
     detailHtml: `
       <p>When enabled, each output line includes a timestamp so you can track the timing of each step in the ticketing flow.</p>
       <table class="table table-sm table-bordered">
         <thead><tr><th>Status</th><th>Output format</th></tr></thead>
         <tbody>
           <tr>
-            <td><span class="badge bg-secondary">Off (default)</span></td>
+            <td><span class="badge bg-secondary">Off</span></td>
             <td><code>[DATE] found: 2024-12-31</code></td>
           </tr>
           <tr>
-            <td><span class="badge bg-success">On</span></td>
+            <td><span class="badge bg-success">On (default)</span></td>
             <td><code>[09:30:15] [DATE] found: 2024-12-31</code></td>
           </tr>
         </tbody>
       </table>
       <p class="mb-0 text-muted small">Useful for reviewing logs after ticketing and comparing how long each step took.</p>`,
-  },
-  reset_browser_interval: {
-    title: 'Browser restart interval (seconds)',
-    short: 'Restart the browser periodically. Set to 0 to disable.',
-    detailHtml: `
-      <p>Set how many seconds the browser should run before restarting automatically. Use <code>0</code> (default) to disable this feature.</p>
-      <ul>
-        <li>Minimum value: <strong>20 seconds</strong> (any lower value is adjusted to 20 automatically)</li>
-        <li>Set <code>0</code> to disable auto-restart</li>
-      </ul>
-      <p class="text-warning-emphasis small mb-0"><strong>Note:</strong> The automatic restart behavior is not fully implemented in the main program yet. Keeping the default value <code>0</code> is recommended.</p>`,
   },
   proxy_server_port: {
     title: 'Proxy server',
@@ -1660,7 +1595,7 @@ const HELP_CONTENT_EN_META = {
           </tr>
         </tbody>
       </table>
-      <p><strong>Supported platforms:</strong> iBon, Ticket, KHAM, Ticketmaster</p>
+      <p><strong>Supported platforms:</strong> ibon, KHAM, Ticket.com.tw, UDN, CPBL and basketball ticketing</p>
       <p class="mb-0 text-muted small">Useful when multiple people are attending together but sitting together is not required.</p>`,
   },
   hide_some_image: {
@@ -1730,15 +1665,15 @@ const HELP_CONTENT_EN_META = {
           </tr>
           <tr>
             <td><code>NonBrowser</code></td>
-            <td>Launch a separate NonBrowser window to capture the captcha image. This is intended for use with external captcha tools.</td>
+            <td>Download the captcha image with a separate HTTP request. No extra window or external tool is needed.</td>
           </tr>
         </tbody>
       </table>
-      <p class="mb-0 text-muted small">In most cases, keep <code>canvas</code>. Switch to <code>NonBrowser</code> only if the main browser cannot capture the captcha correctly.</p>`,
+      <p class="mb-0 text-muted small">Used by the TixCraft family only. Keep <code>canvas</code> in most cases; the bot falls back to <code>NonBrowser</code> when the image cannot be captured.</p>`,
   },
   ocr_captcha_use_universal: {
     title: 'Use universal OCR model',
-    short: 'Use the built-in universal OCR model (99%+ accuracy). Disable it to fall back to the official ddddocr model.',
+    short: 'Use the bundled self-trained models (over 99% accuracy in offline tests). Disable to use the built-in model.',
     detailHtml: `
       <p>Select which OCR model is used for captcha recognition.</p>
       <table class="table table-sm table-bordered">
@@ -1746,28 +1681,18 @@ const HELP_CONTENT_EN_META = {
         <tbody>
           <tr>
             <td><span class="badge bg-success">Enabled (default)</span></td>
-            <td>Universal self-trained model (<code>assets/model/universal/</code>)</td>
+            <td>Self-trained model, picked by platform</td>
             <td>99%+</td>
           </tr>
           <tr>
             <td><span class="badge bg-secondary">Disabled</span></td>
-            <td>Official ddddocr model</td>
+            <td>Built-in model</td>
             <td>Lower</td>
           </tr>
         </tbody>
       </table>
-      <p><strong>Supported platforms:</strong> TixCraft, iBon, KHAM</p>
+      <p><strong>Supported platforms:</strong> TixCraft family (including Ticketmaster), ibon, KHAM, Ticket.com.tw, UDN, CPBL and basketball ticketing, FunOne</p>
       <p class="mb-0 text-muted small">Keeping this enabled is recommended. If you see abnormal recognition results, try disabling it and test again.</p>`,
-  },
-  remote_url: {
-    title: 'Settings UI URL',
-    short: 'Auto-generated URL for accessing the settings UI. Read-only.',
-    detailHtml: `
-      <p>This is the access URL for the settings UI. It is generated automatically from the configured "Settings UI port".</p>
-      <p><strong>Format:</strong> <code>http://127.0.0.1:{Port}/</code></p>
-      <p>For example, if the port is <code>16888</code>, the URL becomes <code>http://127.0.0.1:16888/</code>.</p>
-      <p><strong>This field is read-only.</strong> Any manual changes will be overwritten the next time settings are saved.</p>
-      <p class="mb-0 text-muted small">If another script or tool needs to access the settings API, you can copy this URL and use it directly.</p>`,
   },
 };
 

@@ -26,6 +26,10 @@ logger = logging.getLogger(__name__)
 # Chrome for Testing API endpoint
 CHROME_FOR_TESTING_API = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json"
 
+# The only place Chrome for Testing archives are published. The Windows build
+# carries no Authenticode signature, so the origin is what gets checked.
+CHROME_DOWNLOAD_PREFIX = "https://storage.googleapis.com/chrome-for-testing-public/"
+
 # Default download directory (relative to app root)
 DEFAULT_CHROME_DIR = "webdriver"
 
@@ -53,22 +57,15 @@ def get_platform_identifier() -> str:
         raise RuntimeError(f"Unsupported platform: {sys.platform}")
 
 
-def get_chrome_download_info(no_ssl: bool = False) -> Optional[Tuple[str, str]]:
+def get_chrome_download_info() -> Optional[Tuple[str, str]]:
     """
     Get Chrome download URL and version from Chrome for Testing API.
-
-    Args:
-        no_ssl: If True, use HTTP instead of HTTPS
 
     Returns:
         Tuple of (download_url, version) or None if failed
     """
-    api_url = CHROME_FOR_TESTING_API
-    if no_ssl:
-        api_url = api_url.replace("https://", "http://")
-
     try:
-        response = requests.get(api_url, timeout=30)
+        response = requests.get(CHROME_FOR_TESTING_API, timeout=30)
         response.raise_for_status()
         data = response.json()
 
@@ -83,7 +80,11 @@ def get_chrome_download_info(no_ssl: bool = False) -> Optional[Tuple[str, str]]:
         platform_id = get_platform_identifier()
         for item in downloads:
             if item.get("platform") == platform_id:
-                return (item.get("url"), version)
+                url = item.get("url") or ""
+                if not url.startswith(CHROME_DOWNLOAD_PREFIX):
+                    logger.error(f"Unexpected Chrome download location: {url}")
+                    return None
+                return (url, version)
 
         logger.error(f"No Chrome download found for platform: {platform_id}")
         return None
@@ -202,13 +203,12 @@ def get_downloaded_chrome_path(base_dir: str) -> Optional[str]:
     return None
 
 
-def download_chrome(download_dir: Optional[str] = None, no_ssl: bool = False) -> Optional[str]:
+def download_chrome(download_dir: Optional[str] = None) -> Optional[str]:
     """
     Download Chrome for Testing to specified directory.
 
     Args:
         download_dir: Directory to download Chrome to. If None, uses default.
-        no_ssl: If True, use HTTP instead of HTTPS for download
 
     Returns:
         Path to Chrome executable or None if download failed
@@ -224,7 +224,7 @@ def download_chrome(download_dir: Optional[str] = None, no_ssl: bool = False) ->
         return existing_path
 
     # Get download URL
-    download_info = get_chrome_download_info(no_ssl)
+    download_info = get_chrome_download_info()
     if not download_info:
         return None
 
@@ -244,12 +244,11 @@ def download_chrome(download_dir: Optional[str] = None, no_ssl: bool = False) ->
 
     for attempt in range(max_retries):
         try:
-            download_url = url
-            if attempt > 0 and no_ssl:
-                download_url = url.replace("https://", "http://")
-
-            response = requests.get(download_url, timeout=300, stream=True)
+            # A redirect would leave the checked location, so it is an error.
+            response = requests.get(url, timeout=300, stream=True, allow_redirects=False)
             response.raise_for_status()
+            if response.status_code != 200:
+                raise requests.RequestException(f"unexpected HTTP {response.status_code}")
 
             # Show download progress
             total_size = int(response.headers.get('content-length', 0))
@@ -336,7 +335,7 @@ def find_system_chrome() -> Optional[str]:
     return None
 
 
-def ensure_chrome_available(download_dir: Optional[str] = None, no_ssl: bool = False) -> Optional[str]:
+def ensure_chrome_available(download_dir: Optional[str] = None) -> Optional[str]:
     """
     Ensure Chrome is available - find system Chrome or download if needed.
 
@@ -344,7 +343,6 @@ def ensure_chrome_available(download_dir: Optional[str] = None, no_ssl: bool = F
 
     Args:
         download_dir: Directory to download Chrome to if needed
-        no_ssl: If True, use HTTP instead of HTTPS
 
     Returns:
         Path to Chrome executable or None if unavailable
@@ -366,7 +364,7 @@ def ensure_chrome_available(download_dir: Optional[str] = None, no_ssl: bool = F
 
     # Download Chrome
     print("[Chrome Downloader] Chrome not found on system, downloading Chrome for Testing...")
-    return download_chrome(download_dir, no_ssl)
+    return download_chrome(download_dir)
 
 
 if __name__ == "__main__":
