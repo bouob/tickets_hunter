@@ -1,7 +1,7 @@
 # 程式開發規範指南
 
 **文件說明**：定義 Tickets Hunter 專案的開發規範、WebDriver 除錯流程、程式碼風格標準與最佳實踐
-**最後更新**：2026-10-19
+**最後更新**：2026-12-28
 
 ---
 
@@ -347,7 +347,7 @@ def platform_function(driver, config_dict):
 
 ### 相關文件
 
-- [暫停機制範本](./coding_templates.md#暫停機制標準範本) - 完整實作範例
+- [暫停機制範本](./coding_templates.md#-暫停機制標準範本-zendriver-專用) - 完整實作範例
 - [程式結構](./structure.md) - 暫停輔助函式位置
 
 ---
@@ -802,8 +802,8 @@ tixcraft_captcha()  # 主控制器
 │   ├── get_from_canvas()  # 從 Canvas 取得
 │   └── get_from_img_tag()  # 從 img 標籤取得
 ├── ocr_recognize()  # OCR 辨識
-│   ├── use_ddddocr()  # 使用標準模型
-│   └── use_beta_model()  # 使用 beta 模型
+│   ├── use_self_trained_model()  # 自訓練模型（預設）
+│   └── use_builtin_model()  # 內建模型（備援）
 ├── input_captcha_code()  # 輸入驗證碼
 └── retry_if_failed()  # 失敗重試
 ```

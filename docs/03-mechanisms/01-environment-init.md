@@ -138,7 +138,8 @@ chrome_path = chrome_downloader.ensure_chrome_available(download_dir=webdriver_d
 `main()` 中的其他初始化：
 
 - **全域時間戳**：當 `show_timestamp` 啟用時，覆寫 `builtins.print` 為帶時間字首的版本
-- **OCR 初始化**：載入 `ddddocr` 模型，設定辨識範圍為小寫字母
+- **網址參數遮蔽**：同一個覆寫會把所有網址的參數值換成 `***`、保留參數名稱（`hide_url_values()`）。訂單頁網址會帶會員識別碼，使用者回報問題時又常附上紀錄。只影響輸出，程式判斷仍用完整網址
+- **OCR 初始化**：以專案內建的 `ocr_engine.CaptchaOcr` 載入驗證碼模型
 - **定時開搶閘門**：`check_refresh_datetime_gate()` 在指定時刻前阻擋所有平台搶票邏輯，時間到達後立即重載頁面並放行
 
 ---

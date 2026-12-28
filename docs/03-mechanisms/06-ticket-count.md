@@ -1,7 +1,7 @@
 # 機制 06：票數設定 (Stage 6)
 
 **文件說明**：說明搶票系統的票數設定機制、數量選擇方式與配置驅動策略
-**最後更新**：2026-08-23
+**最後更新**：2026-12-23
 
 ---
 
@@ -55,7 +55,9 @@ TixCraft 的票頁可能有多個 `<select>`（對應不同票種/價位）。�
 - 透過父元素 `<tr>` 中的 `<h4>` 或 `<td class="fcBlue">` 提取票種名稱
 - 票種頁沿用區域選擇的設定鍵：`area_auto_select.area_keyword`、`area_auto_select.mode`、`area_auto_fallback`、`keyword_exclude`，不是另一組獨立設定
 - 單一票種時自動選擇
-- 所有票種售完時回傳失敗，觸發頁面重新載入
+- 所有票種售完、關鍵字指名的票種售完，或沒有票種能選到設定張數時回傳失敗，觸發頁面重新載入
+- 有票種在賣、但關鍵字一個都對不上（例如只寫票區）且沒開自動遞補時，不重新載入，留在頁面等使用者手動選
+- 使用者手動選好張數時沿用該張數，接著勾選同意與處理驗證碼，不改回設定值（`_use_manual_ticket_count`）
 - `tixcraft.allow_less_tickets=false`（預設）時，票數下拉選單必須能選到使用者設定張數，否則回傳失敗並重新整理等待
 - `tixcraft.allow_less_tickets=true` 時，若設定張數不可選，會改選小於設定張數的最大可用張數（例如設定 4 張、可選 3/2/1 時選 3）
 
@@ -79,6 +81,12 @@ TixCraft 的票頁可能有多個 `<select>`（對應不同票種/價位）。�
 | iBon | 放棄排除，改從未過濾清單選擇（`nodriver_ibon_ticket_number_auto_select` 的逃生門） |
 
 iBon 的作法違反排除關鍵字的黑名單語意，與其他平台不一致，尚未定調。修改任一平台此段行為前請先確認預期語意。
+
+### 寬宏、年代 — UTK0205 票別按鈕（`_match_seat_type_button`）
+
+`nodriver_kham_seat_type_auto_select` 與 `nodriver_ticket_seat_type_auto_select` 收到的是 `area_keyword` 原始設定字串，由 `_match_seat_type_button` 解析後逐組比對（逗號＝OR、空格＝AND），先命中的關鍵字優先。
+
+都沒命中時選第一個未被排除的票別，不看 `area_auto_fallback`。這是刻意的：選區用的關鍵字（例如「A區」）本來就對不上「一般票」這類票別名稱，嚴格停下會讓只填票區的設定全部卡在這頁。
 
 ### KKTIX — Angular 雙向繫結（`nodriver_kktix_assign_ticket_number`）
 
@@ -158,4 +166,5 @@ React 18 會將同步的多次 `setState` 合併為一次更新。因此不能�
 - **2026-03**: 補充核心實作內容、各平台差異表格與常見問題
 - **2026-06**: 補充拓元 `allow_less_tickets` 不足張數控制
 - **2026-08**: 補充票種名稱取值範圍、排除關鍵字套用位置、候選全數被排除的跨平台差異（#309）
+- **2026-12**: 補充寬宏、年代票別按鈕的多組關鍵字比對
 - **2025-11**: 初始文件建立

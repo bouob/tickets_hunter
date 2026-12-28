@@ -1,399 +1,158 @@
-# ddddocr API 使用指南
+# OCR 引擎 API 使用指南
 
-**文件說明**：ddddocr 驗證碼 OCR 庫的完整 API 使用指南，涵蓋安裝、基本使用、模型選擇、效能最佳化與搶票系統整合方案。
-**最後更新**：2026-03-09
+**文件說明**：專案內建驗證碼 OCR 模組 `src/ocr_engine.py` 的 API 使用指南，涵蓋初始化、辨識、內建與自訓練模型、`set_ranges` 的實際作用，以及與 ddddocr 套件的差異。
+**最後更新**：2026-12-22
 
 ---
 
 ## 概述
 
-ddddocr 是一個通用的 OCR 識別庫，專門用於識別驗證碼。本指南提供在 MaxBot 專案中使用 ddddocr 的完整參考。
+驗證碼辨識由專案內建的 `src/ocr_engine.py` 負責，只需要 `onnxruntime`、`Pillow` 與 `numpy`。
+**不再安裝 `ddddocr` 套件，也不需要 OpenCV。**
 
-**GitHub**: https://github.com/sml2h3/ddddocr
+模組只保留文字辨識這條路徑。前處理、CTC 解碼與兩個內建模型取自 ddddocr 1.5.6（MIT 授權，
+聲明見 `src/ocr_models/LICENSE`），同一張圖、同一個模型的輸出與 ddddocr 1.5.6 逐字相同。
+這一點由 `tests/unit/test_ocr_engine_golden.py` 以固定答案把關。
+
+本檔沿用舊檔名，避免既有連結失效。
+
+---
 
 ## 安裝
 
 ```bash
-pip install ddddocr
+pip install -r requirement.txt
 ```
 
-## 基本使用
-
-### 1. 初始化 OCR 物件
-
-```python
-import ddddocr
-
-# 標準模式（推薦在初始化時建立一次，重複使用）
-ocr = ddddocr.DdddOcr()
-
-# Beta 模式（替代模型）
-ocr = ddddocr.DdddOcr(beta=True)
-
-# 關閉廣告顯示
-ocr = ddddocr.DdddOcr(show_ad=False)
-```
-
-**重要**: 應該在程式啟動時初始化一次 OCR 物件並重複使用，避免每次識別都重新載入模型。
-
-### 2. 驗證碼識別
-
-```python
-# 讀取圖片（bytes 格式）
-with open('captcha.jpg', 'rb') as f:
-    image_bytes = f.read()
-
-# 執行識別
-result = ocr.classification(image_bytes)
-print(result)  # 輸出: "AB12"
-```
-
-## 字元範圍限定 (set_ranges)
-
-### 預定義範圍
-
-使用 `set_ranges()` 方法可以限定識別的字元範圍，提高準確度：
-
-```python
-# 0: 純數字 (0-9)
-ocr.set_ranges(0)
-
-# 1: 純小寫英文 (a-z)
-ocr.set_ranges(1)
-
-# 2: 純大寫英文 (A-Z)
-ocr.set_ranges(2)
-
-# 3: 小寫英文 + 數字 (a-z0-9)
-ocr.set_ranges(3)
-
-# 4: 大寫英文 + 數字 (A-Z0-9)
-ocr.set_ranges(4)
-
-# 5: 大小寫英文 (a-zA-Z)
-ocr.set_ranges(5)
-
-# 6: 大小寫英文 + 數字 (a-zA-Z0-9)
-ocr.set_ranges(6)
-
-# 7: 預設全部字符
-ocr.set_ranges(7)
-```
-
-### 自訂字元集
-
-```python
-# 自定義允許的字符
-ocr.set_ranges("0123456789ABCDEF")  # 只識別十六進位字符
-```
-
-### **重要：set_ranges 正確用法**
-
-⚠️ **`set_ranges()` 必須搭配 `probability=True` 參數使用才會生效！**
-
-```python
-# ❌ 錯誤用法 - set_ranges() 不會生效
-ocr = ddddocr.DdddOcr(show_ad=False, beta=True)
-ocr.set_ranges(0)
-result = ocr.classification(image_bytes)  # 仍會輸出字母
-
-# ✅ 正確用法 - 使用 probability=True 並手動提取
-ocr = ddddocr.DdddOcr(show_ad=False, beta=True)
-ocr.set_ranges(0)  # 限定為純數字
-
-# 使用 probability 模式
-result = ocr.classification(image_bytes, probability=True)
-
-# 手動從 probability 結果提取字符
-if isinstance(result, dict) and 'probability' in result and 'charsets' in result:
-    filtered_result = ""
-    for prob_list in result['probability']:
-        max_idx = prob_list.index(max(prob_list))
-        filtered_result += result['charsets'][max_idx]
-    print(filtered_result)  # 只會輸出數字，如: "8651"
-```
-
-### MaxBot 使用範例
-
-```python
-# ibon 驗證碼是純數字（4位數）
-ocr = ddddocr.DdddOcr(show_ad=False, beta=True)
-ocr.set_ranges(0)  # 限定為純數字
-
-# 使用 probability 模式識別
-result = ocr.classification(image_bytes, probability=True)
-
-# 提取過濾後的結果
-if isinstance(result, dict) and 'probability' in result and 'charsets' in result:
-    ocr_answer = ""
-    for prob_list in result['probability']:
-        max_idx = prob_list.index(max(prob_list))
-        ocr_answer += result['charsets'][max_idx]
-    # ocr_answer 只會包含數字 0-9
-```
-
-## classification() 方法參數
-
-### 基本參數
-
-```python
-result = ocr.classification(
-    img,                    # bytes: 圖片二進位資料（必填）
-    png_fix=False,          # bool: 修復透明黑色 PNG 圖片
-    probability=False       # bool: 返回機率資訊
-)
-```
-
-### png_fix 參數
-
-處理透明背景且前景為黑色的 PNG 圖片：
-
-```python
-# 如果驗證碼是透明背景的 PNG
-result = ocr.classification(image_bytes, png_fix=True)
-```
-
-### probability 參數
-
-獲取識別的機率資訊（用於分析識別信心度）：
-
-```python
-# 返回完整機率分布
-prob_result = ocr.classification(image_bytes, probability=True)
-
-# 可根據機率選擇信心度最高的結果
-# prob_result 包含每個字符位置的機率分布
-```
-
-## 進階功能
-
-### 1. Beta 模型
-
-Beta 模型提供替代的識別引擎，可能對某些驗證碼有更好的識別率：
-
-```python
-# 使用 beta 模型
-ocr_beta = ddddocr.DdddOcr(beta=True)
-
-# 比較兩種模型的結果
-result_default = ocr.classification(image)
-result_beta = ocr_beta.classification(image)
-```
-
-### 2. 自訂模型匯入
-
-```python
-ocr = ddddocr.DdddOcr(
-    det=False,
-    ocr=False,
-    import_onnx_path="custom_model.onnx",
-    charsets_path="charsets.json"
-)
-```
-
-### 3. 通用 OCR 模型（Universal Model）
-
-專案內建通用 OCR 模型，預設路徑為 `src/assets/model/universal/`，透過 `ocr_captcha.use_universal` 啟用。
-
-**目錄結構**：
-```
-src/assets/model/universal/
-  ├── custom.onnx      # 通用 ONNX 模型（1.32MB，Backbone: svtr_tiny）
-  └── charsets.json    # 字符集（63 字元：blank + 0-9 + A-Z + a-z）
-```
-
-**設定項目**：
-```json
-{
-  "ocr_captcha": {
-    "use_universal": true,
-    "path": "assets/model/universal"
-  }
-}
-```
-
-**準確率**（通用模型）：
-| 平台 | 準確率 | 備注 |
-|------|--------|------|
-| TixCraft | 99% | 優先使用通用模型 |
-| iBon | 100% | 優先使用通用模型 |
-| KHAM | 99.67% | 優先使用通用模型 |
-| FunOne | 75.67% | 維持舊 ddddocr 官方模型 |
-
-**載入邏輯**（`create_universal_ocr()` 在 `nodriver_tixcraft.py` 頂部定義）：
-```python
-# 通用模型初始化（全局一次）
-ocr_path = config_dict.get("ocr_captcha", {}).get("path", "assets/model/universal")
-custom_onnx = os.path.join(ocr_path, "custom.onnx")
-custom_charsets = os.path.join(ocr_path, "charsets.json")
-
-if os.path.exists(custom_onnx) and os.path.exists(custom_charsets):
-    ocr = ddddocr.DdddOcr(
-        det=False,
-        ocr=False,
-        import_onnx_path=custom_onnx,
-        charsets_path=custom_charsets,
-        show_ad=False
-    )
-else:
-    # Fallback 到 ddddocr 官方模型
-    ocr = ddddocr.DdddOcr(show_ad=False, beta=True)
-```
-
-**錯誤處理策略**：
-- `use_universal=true` 且模型存在 → 使用通用模型
-- `use_universal=false` → 使用 ddddocr 官方模型
-- 模型檔案不存在 → Fallback 到 ddddocr 官方模型並輸出警告
-- OCR 辨識失敗 → 自動重試
-
-**路徑支援**：
-- 相對路徑：`assets/model/universal`（相對於程式執行目錄，預設值）
-- 絕對路徑：`C:/path/to/model`
-
-## 效能最佳化建議
-
-### 1. 全域初始化
-
-```python
-# 不推薦：每次識別都初始化
-def bad_ocr(image):
-    ocr = ddddocr.DdddOcr()  # 每次都載入模型，效能差
-    return ocr.classification(image)
-
-# 推薦：全局初始化一次
-_ocr = ddddocr.DdddOcr()
-
-def good_ocr(image):
-    return _ocr.classification(image)
-```
-
-### 2. 字元範圍限定
-
-限定字元範圍可以：
-- 提高識別準確度
-- 減少誤判（例如 O 和 0 的混淆）
-- 加快識別速度
-
-```python
-# ibon/tixcraft 驗證碼通常是純數字
-ocr.set_ranges(0)
-```
-
-### 3. 圖片預處理
-
-雖然 ddddocr 不需要預處理，但某些情況下預處理仍有幫助：
-
-```python
-from PIL import Image, ImageEnhance
-import io
-
-def preprocess_image(image_bytes):
-    # 轉為 PIL Image
-    img = Image.open(io.BytesIO(image_bytes))
-
-    # 轉灰階
-    img = img.convert('L')
-
-    # 增強對比
-    enhancer = ImageEnhance.Contrast(img)
-    img = enhancer.enhance(2.0)
-
-    # 轉回 bytes
-    output = io.BytesIO()
-    img.save(output, format='PNG')
-    return output.getvalue()
-```
-
-## MaxBot 實作範例
-
-### ZenDriver 版本
-
-```python
-# 初始化（全局）
-ocr = ddddocr.DdddOcr(show_ad=False, beta=True)
-ocr.set_ranges(0)  # ibon 純數字
-
-# HTTP 下載驗證碼圖片
-import requests
-
-# 取得瀏覽器 cookies
-cookies_dict = {}
-cookies_list = await tab.send(cdp.network.get_cookies())
-if cookies_list and cookies_list.cookies:
-    for cookie in cookies_list.cookies:
-        cookies_dict[cookie.name] = cookie.value
-
-# 下載圖片
-response = requests.get(
-    captcha_url,
-    cookies=cookies_dict,
-    headers={
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        'Referer': page_url
-    }
-)
-
-if response.status_code == 200:
-    img_bytes = response.content
-    ocr_answer = ocr.classification(img_bytes)
-    print(f"OCR Result: {ocr_answer}")
-```
-
-## 常見問題
-
-### Q1: 為什麼識別率不高？
-
-**解決方案**:
-1. 使用 `set_ranges()` 限定字元範圍
-2. 嘗試 `beta=True` 模型
-3. 檢查圖片品質（解析度、清晰度）
-4. 考慮圖片預處理
-
-### Q2: 記憶體佔用過高？
-
-**解決方案**:
-- 確保只初始化一次 OCR 物件（全域變數）
-- 不要在迴圈中重複初始化
-
-### Q3: 某些字元經常誤判？
-
-**解決方案**:
-```python
-# 排除容易混淆的字符
-# 例如：排除 O 和 0, I 和 1
-ocr.set_ranges("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
-```
-
-### Q4: 如何判斷識別信心度？
-
-**解決方案**:
-```python
-# 使用 probability 參數
-prob_result = ocr.classification(image, probability=True)
-# 分析機率分布，信心度低的結果可以選擇重試
-```
-
-## 參考資源
-
-- **官方 GitHub**: https://github.com/sml2h3/ddddocr
-- **作者**: sml2h3
-- **License**: MIT
-- **Python 支援**: 3.6 - 3.12
-- **依賴**: onnxruntime
-
-## 版本資訊
-
-- **目前使用版本**: 檢查 `pip show ddddocr`
-- **更新方式**: `pip install --upgrade ddddocr`
-
-## 注意事項
-
-1. **初始化成本**: 載入模型需要時間和記憶體，務必重複使用同一個 OCR 物件
-2. **字元範圍**: 使用 `set_ranges()` 是提升準確度的最佳方法
-3. **Beta 模型**: 並非在所有情況下都更好，需實際測試
-4. **圖片格式**: 支援常見格式（JPEG, PNG, BMP 等）
-5. **ARM 架構**: 某些 ARM 平台可能不支援，需要檢查 onnxruntime 相容性
+不需要另外安裝任何 OCR 套件。支援的 Python 版本見 [安裝指南](../01-getting-started/setup.md)。
 
 ---
 
-**最後更新**: 2026-03-09
+## 基本使用
+
+### 1. 建立 OCR 物件
+
+```python
+import ocr_engine
+
+# 內建 default 模型
+ocr = ocr_engine.CaptchaOcr()
+
+# 內建 beta 模型（較大）
+ocr = ocr_engine.CaptchaOcr(beta=True)
+
+# 自訓練模型（dddd_trainer 匯出格式）
+ocr = ocr_engine.CaptchaOcr(
+    import_onnx_path="assets/model/universal/custom.onnx",
+    charsets_path="assets/model/universal/charsets.json",
+)
+```
+
+載入模型需要時間，建立一次後重複使用，不要每張圖都重建。
+
+### 2. 辨識驗證碼
+
+```python
+with open("captcha.png", "rb") as f:
+    img_bytes = f.read()
+
+answer = ocr.classification(img_bytes)
+```
+
+`classification(img)` 接受三種輸入：圖片的 `bytes`、base64 字串、PIL 影像。
+回傳辨識出的字串；讀不出任何字元時回傳空字串。
+
+---
+
+## 模型
+
+| 模型 | 位置 | 建立方式 |
+|------|------|----------|
+| 內建 default | `src/ocr_models/default/` | `CaptchaOcr()` |
+| 內建 beta | `src/ocr_models/beta/` | `CaptchaOcr(beta=True)` |
+| universal（自訓練） | `src/assets/model/universal/` | 指定 `import_onnx_path` 與 `charsets_path` |
+| tixcraft_tm（自訓練） | `src/assets/model/tixcraft_tm/` | 同上 |
+
+- 內建模型對應 ddddocr 1.5.6 的 `common_old.onnx`（default）與 `common.onnx`（beta），來源與雜湊值見 `src/ocr_models/README.md`。
+- 每個模型目錄含模型檔與 `charsets.json`。自訓練模型的 `charsets.json` 另外記錄圖片尺寸與色彩通道。
+- 平台實際用哪個模型、缺檔時如何回退，見 [機制 18：通用 OCR 模型選擇](../03-mechanisms/18-universal-ocr-model.md)。平台程式不要自己決定模型，一律經 `nodriver_common.py` 的 `create_ocr_for_platform` 或 `create_universal_ocr` 取得。
+
+---
+
+## 字元範圍（set_ranges）
+
+```python
+ocr.set_ranges(0)        # 0: 數字
+ocr.set_ranges(1)        # 1: 小寫英文
+ocr.set_ranges(2)        # 2: 大寫英文
+ocr.set_ranges(3)        # 3: 大小寫英文
+ocr.set_ranges(4)        # 4: 小寫英文 + 數字
+ocr.set_ranges(5)        # 5: 大寫英文 + 數字
+ocr.set_ranges(6)        # 6: 大小寫英文 + 數字
+ocr.set_ranges("0123")   # 自訂字元
+```
+
+**`set_ranges` 只記錄預期的字元範圍，不會過濾 `classification()` 的結果。**
+
+ddddocr 1.5.6 只把範圍套用在機率輸出（`probability=True`），而本專案從未使用該輸出，
+所以這些呼叫過去也沒有過濾過答案。`CaptchaOcr.set_ranges` 保留同樣的行為，編號也沿用 ddddocr，
+讓既有的呼叫維持原意。需要限定字元時，請在取得結果後自行檢查或過濾。
+
+---
+
+## 與 ddddocr 套件的差異
+
+| 項目 | ddddocr 1.5.6 | `ocr_engine.CaptchaOcr` |
+|------|---------------|-------------------------|
+| 文字辨識 `classification(img)` | 有 | 有，輸出相同 |
+| `beta`、`import_onnx_path`、`charsets_path` | 有 | 有 |
+| `set_ranges` | 只影響機率輸出 | 只記錄，不影響結果 |
+| `probability=True` 機率輸出 | 有 | 沒有 |
+| `png_fix` 透明背景處理 | 有 | 沒有 |
+| `show_ad`、`det`、`ocr`、`old` 參數 | 有 | 沒有，直接省略 |
+| 目標偵測、滑桿驗證比對 | 有（需要 OpenCV） | 沒有 |
+
+---
+
+## 驗證
+
+```bash
+# 與 ddddocr 1.5.6 的固定答案比對，以及平台選模型的邏輯
+pytest tests/unit/test_ocr_engine_golden.py tests/platform_logic/test_ocr_platform_model.py
+
+# 打包結果自我檢查：每個內建模型實際讀一張測試圖
+nodriver_tixcraft.exe --self-test
+```
+
+`python build_scripts/build_local.py` 會在打包後自動執行同一項自我檢查。
+
+---
+
+## 常見問題
+
+### Q1：辨識率不高怎麼辦？
+
+先確認平台用的是預期的模型（見機制 18）。自訓練模型的訓練與評估流程見
+`tools/captcha_trainer/`；訓練工具仍使用 ddddocr 與 dddd_trainer，其環境須留在 Python 3.12 以下，
+與主程式的環境分開。
+
+### Q2：可以換成自己訓練的模型嗎？
+
+可以。把 dddd_trainer 匯出的 `custom.onnx` 與 `charsets.json` 放進同一個目錄，
+將設定 `ocr_captcha.path` 指向該目錄即可。
+
+### Q3：啟動時顯示找不到 onnxruntime？
+
+相依套件沒有裝完整，或 Python 版本不在支援範圍。重新執行 `pip install -r requirement.txt`。
+
+---
+
+## 相關文件
+
+- [機制 18：通用 OCR 模型選擇](../03-mechanisms/18-universal-ocr-model.md)
+- [Stage 7：驗證碼處理](../03-mechanisms/07-captcha-handling.md)
+- [PyInstaller 打包指南](../07-deployment/pyinstaller_packaging_guide.md)
+
+---
+
+**最後更新**: 2026-12-22

@@ -22,8 +22,10 @@ from nodriver_common import (
     cdp_click_at,
     check_and_handle_pause,
     detect_cloudflare_challenge,
+    find_row_by_keyword,
     handle_cloudflare_challenge,
     has_turnstile_token_field,
+    is_page_reload_enabled,
     nodriver_check_checkbox,
     play_sound_while_ordering,
     send_discord_notification,
@@ -135,7 +137,7 @@ def is_kktix_login_page(url):
     """
     if not url:
         return False
-    return ('kktix.com' in url or 'kktix.cc' in url) and '/users/sign_in' in url
+    return util.is_site_url(url, 'kktix.com', 'kktix.cc') and '/users/sign_in' in url
 
 
 def is_kktix_account_configured(config_dict):
@@ -368,7 +370,7 @@ async def _poll_kktix_signin_outcome(tab, config_dict, timeout):
             return "paused", current_url
         try:
             current_url = await tab.evaluate('window.location.href') or ""
-            if 'kktix.' in current_url and not is_kktix_login_page(current_url):
+            if util.is_site_url(current_url, 'kktix.com', 'kktix.cc') and not is_kktix_login_page(current_url):
                 return "signed_in", current_url
             if await tab.query_selector("#user_login") is not None:
                 return "form_back", current_url
@@ -596,7 +598,7 @@ async def nodriver_kktix_signin(tab, url, config_dict):
             # Check if need to manually redirect to back_to URL
             try:
                 current_url = await tab.evaluate('window.location.href')
-                if current_url and ('kktix.com/' in current_url or 'kktix.cc/' in current_url):
+                if util.is_site_url(current_url, 'kktix.com', 'kktix.cc'):
                     if is_kktix_login_page(current_url):
                         # Still on sign_in page (login failed or queue intercepted);
                         # jumping to back_to here would enter the event as a guest
@@ -1133,7 +1135,7 @@ async def nodriver_kktix_reg_captcha(tab, config_dict, fail_list, registrationsN
                                 input.focus();
                                 input.value = "";
 
-                                const answer = "{inferred_answer_string}";
+                                const answer = {json.dumps(inferred_answer_string)};
                                 for (let i = 0; i < answer.length; i++) {{
                                     input.value += answer[i];
                                     input.dispatchEvent(new Event('input', {{ bubbles: true }}));
@@ -1412,61 +1414,9 @@ async def nodriver_kktix_date_auto_select(tab, config_dict):
         matched_blocks = formated_session_list
         debug.log(f"[KKTIX DATE KEYWORD] No keyword specified, using all {len(formated_session_list)} sessions")
     else:
-        # NEW: Early return pattern - iterate keywords in order
-        matched_blocks = []
-        target_row_found = False
-        keyword_matched_index = -1
-
-        try:
-            import json
-            import re
-            keyword_array = json.loads("[" + date_keyword + "]")
-
-            # T005: Start checking keywords log
-            debug.log(f"[KKTIX DATE KEYWORD] Start checking keywords in order: {keyword_array}")
-            debug.log(f"[KKTIX DATE KEYWORD] Total keyword groups: {len(keyword_array)}")
-            debug.log(f"[KKTIX DATE KEYWORD] Checking against {len(formated_session_list_text)} available sessions...")
-
-            # NEW: Iterate keywords in priority order (early return)
-            for keyword_index, keyword_item_set in enumerate(keyword_array):
-                debug.log(f"[KKTIX DATE KEYWORD] Checking keyword #{keyword_index + 1}: {keyword_item_set}")
-
-                # Check all rows for this keyword
-                for i, session_text in enumerate(formated_session_list_text):
-                    normalized_session_text = re.sub(r'\s+', ' ', session_text)
-                    is_match = False
-
-                    if isinstance(keyword_item_set, str):
-                        # OR logic: single keyword
-                        normalized_keyword = re.sub(r'\s+', ' ', keyword_item_set)
-                        is_match = normalized_keyword in normalized_session_text
-                    elif isinstance(keyword_item_set, list):
-                        # AND logic: all keywords must match
-                        normalized_keywords = [re.sub(r'\s+', ' ', kw) for kw in keyword_item_set]
-                        match_results = [kw in normalized_session_text for kw in normalized_keywords]
-                        is_match = all(match_results)
-
-                    if is_match:
-                        # T006: Keyword matched log - IMMEDIATELY select and stop
-                        matched_blocks = [formated_session_list[i]]
-                        target_row_found = True
-                        keyword_matched_index = keyword_index
-                        debug.log(f"[KKTIX DATE KEYWORD] Keyword #{keyword_index + 1} matched: '{keyword_item_set}'")
-                        debug.log(f"[KKTIX DATE SELECT] Selected session: {session_text[:80]} (keyword match)")
-                        break
-
-                if target_row_found:
-                    # EARLY RETURN: Stop checking further keywords
-                    break
-
-            # T007: All keywords failed log
-            if not target_row_found:
-                debug.log(f"[KKTIX DATE KEYWORD] All keywords failed to match")
-
-        except Exception as e:
-            debug.log(f"[KKTIX DATE KEYWORD] Parsing error: {e}")
-            # On error, use mode selection
-            matched_blocks = []
+        matched_index = find_row_by_keyword(
+            date_keyword, formated_session_list_text, debug, "[KKTIX DATE KEYWORD]")
+        matched_blocks = [] if matched_index is None else [formated_session_list[matched_index]]
 
     if debug.enabled and (not matched_blocks or len(matched_blocks) == 0):
         debug.log(f"[KKTIX DATE KEYWORD] No sessions matched any keywords")
@@ -2490,7 +2440,7 @@ async def nodriver_kktix_reg_new_main(tab, config_dict, fail_list, played_sound_
                                   "attempting to click next button")
                         await nodriver_kktix_handle_qualification_and_next(tab, config_dict)
 
-                if is_need_refresh:
+                if is_need_refresh and is_page_reload_enabled(config_dict, debug, "KKTIX"):
                     # reset to play sound when ticket avaiable.
                     played_sound_ticket = False
 

@@ -22,6 +22,7 @@ from nodriver_common import (
     check_and_handle_pause,
     create_universal_ocr,
     get_card_prefix,
+    is_page_reload_enabled,
     nodriver_check_checkbox,
     nodriver_current_url,
     nodriver_get_captcha_image_from_dom_snapshot,
@@ -29,6 +30,8 @@ from nodriver_common import (
     play_sound_while_ordering,
     send_discord_notification,
     send_telegram_notification,
+    wait_before_reload,
+    warm_up_ocr,
     write_question_to_file,
     CONST_FROM_TOP_TO_BOTTOM,
     CONST_MAXBOT_ANSWER_ONLINE_FILE,
@@ -43,6 +46,88 @@ from nodriver_common import (
 CONST_IBON_CARD_PREFIX_LENGTH = 6
 CONST_IBON_CARD_PREFIX_LENGTH_RE = re.compile(r"前(\d{1,2})[碼位]")
 
+# Stage 10 with auto-submit off: which load of the ticket page this is, and
+# whether its captcha (if any) still has no answer.
+CONST_IBON_ORDER_PAGE_JS = '''
+(() => {
+    const field = document.querySelector('input[placeholder*="驗證碼"]')
+        || document.querySelector('input[value="驗證碼"]')
+        || document.querySelector('#ctl00_ContentPlaceHolder1_CHK');
+    return {
+        page: location.href + '|' + performance.timeOrigin,
+        unanswered: !!field && !field.disabled && field.offsetParent !== null
+            && ['', '驗證碼'].includes(field.value.trim())
+    };
+})()
+'''
+
+# /NewEvent/ (Angular, no shadow root) keeps the areas and their quantities in one
+# table. A row that is on sale has a "-/+" stepper, except in seat map mode.
+# Field names are the ones _ibon_pick_area reads. Empty until the areas load.
+CONST_IBON_NEW_EVENT_ROWS_JS = '''
+(() => Array.from(document.querySelectorAll('#AreaTable tbody tr')).map((row) => {
+    const text = (cell) => cell ? cell.textContent.trim() : '';
+    const remaining = row.querySelector('.Remaining');
+    const count = row.querySelector('.qtyControl .num');
+    return {
+        areaName: Array.from(row.cells[1] ? row.cells[1].childNodes : [])
+            .filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join('').trim(),
+        price: text(row.cells[2]),
+        seatText: remaining ? remaining.textContent.replace(/\\D/g, '') : '',
+        disabled: row.classList.contains('disabled'),
+        count: count ? Number(count.textContent) : null,
+        innerHTML: ''
+    };
+}))()
+'''
+# Presses "+" up to the wanted count and returns the count reached. ibon alerts
+# instead of adding once its own limit is hit, so stop at the first "+" that adds
+# nothing. A script click, because the fixed footer covers the lower rows.
+CONST_IBON_NEW_EVENT_SET_COUNT_JS = '''
+(async (index, name, wanted) => {
+    const row = document.querySelectorAll('#AreaTable tbody tr')[index];
+    if (!row || !row.cells[1].textContent.includes(name)) return 0;
+    const plus = row.querySelector('.qtyControl .plus');
+    const count = () => Number(row.querySelector('.qtyControl .num').textContent);
+    while (plus && count() < wanted) {
+        const before = count();
+        plus.click();
+        if (count() === before) await new Promise((resolve) => setTimeout(resolve, 100));
+        if (count() === before) break;
+    }
+    return plus ? count() : 0;
+})(%d, %s, %d)
+'''
+# Presses the update button until new rows arrive; ibon ignores it for about 5
+# seconds after the last update. It also clears every count, so a count the user
+# has picked meanwhile stops it. False when nothing arrives.
+CONST_IBON_NEW_EVENT_REFRESH_JS = '''
+(async () => {
+    const row = document.querySelector('#AreaTable tbody tr');
+    const button = document.querySelector('#stickyFooter button.refreshBtn');
+    const started = Date.now();
+    while (row && button && Date.now() - started < 8500) {
+        const counts = Array.from(document.querySelectorAll('#AreaTable .num'));
+        if (counts.some((count) => Number(count.textContent) > 0)) return true;
+        button.click();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        if (!row.isConnected) return true;
+    }
+    return false;
+})()
+'''
+CONST_IBON_NEW_EVENT_NEXT_JS = '''
+(() => {
+    const button = document.querySelector('#footerActions button.next:not(.disabled)');
+    if (button) button.click();
+    return !!button;
+})()
+'''
+# The areas normally load within a second or two; reload the page after this long.
+CONST_IBON_NEW_EVENT_BLANK_SEC = 15
+# How long one press of the next button may go unanswered before another.
+CONST_IBON_NEW_EVENT_ANSWER_SEC = 10
+
 # Backward-compatible alias (function moved to nodriver_common)
 nodriver_ibon_get_captcha_image_from_shadow_dom = nodriver_get_captcha_image_from_dom_snapshot
 
@@ -56,6 +141,7 @@ __all__ = [
     "nodriver_ibon_ticket_agree",
     "nodriver_ibon_allow_not_adjacent_seat",
     "nodriver_ibon_event_area_auto_select",
+    "nodriver_ibon_new_event",
     "nodriver_ibon_area_auto_select",
     "nodriver_ibon_ticket_number_auto_select",
     "nodriver_ibon_get_captcha_image_from_shadow_dom",  # alias for nodriver_get_captcha_image_from_dom_snapshot
@@ -80,6 +166,11 @@ __all__ = [
 # Module-level state (replaces global ibon_dict)
 _state = {}
 
+# A rejected cookie lands on the login page again within seconds; an expired
+# session after hours. Only the first case should use up the retries.
+CONST_IBON_LOGIN_RETRY_LIMIT = 3
+CONST_IBON_LOGIN_RETRY_WINDOW_SEC = 300
+
 
 def _ensure_state():
     """
@@ -101,6 +192,17 @@ def _ensure_state():
         "played_sound_ticket": False,
         "last_homepage_redirect_time": 0,
         "vaildate_submitted_url": None,
+        "login_attempt_times": [],
+        "login_left_to_user": False,
+        "manual_submit_page": "",
+        "manual_submit_told": "",
+        "manual_submit_refused": False,
+        "new_event_blank_since": None,
+        "new_event_picked": [],
+        "new_event_failed_updates": 0,
+        "new_event_next_at": 0,
+        "new_event_next_unanswered": False,
+        "new_event_seat_map_told": "",
     }
     for key, default in defaults.items():
         _state.setdefault(key, default)
@@ -126,6 +228,14 @@ async def register_ibon_alert_handler(tab, config_dict):
         return
 
     async def handle_ibon_alert(event):
+        # Noted before the pause check: a refusal seen while paused still means
+        # the page needs a new answer after resuming.
+        if _state["manual_submit_page"]:
+            _state["manual_submit_refused"] = True
+        # /NewEvent/: this alert means the first press still has no answer.
+        if "重複點擊" not in event.message:
+            _state["new_event_next_unanswered"] = False
+
         # Skip alert handling when bot is paused (let user handle manually)
         if os.path.exists(util.get_instance_state_path(CONST_MAXBOT_INT28_FILE)):
             return
@@ -225,7 +335,7 @@ async def nodriver_ibon_login(tab, config_dict, driver):
             domain=".ibon.com.tw",
             path="/",
             secure=True,
-            http_only=True
+            http_only=False  # the site's isLogin() reads it from document.cookie
         ))
 
         debug.log(f"CDP setCookie result: {cookie_result}")
@@ -976,9 +1086,6 @@ async def nodriver_ibon_event_area_auto_select(tab, config_dict, area_keyword_it
             - is_price_assign_by_bot: Whether area selection succeeded
     """
     debug = util.create_debug_logger(config_dict)
-    auto_select_mode = config_dict["area_auto_select"]["mode"]
-    area_auto_fallback = config_dict.get('area_auto_fallback', False)  # T021: Safe access for new field
-    ticket_number = config_dict["ticket_number"]
 
     is_price_assign_by_bot = False
     is_need_refresh = False
@@ -1197,129 +1304,10 @@ async def nodriver_ibon_event_area_auto_select(tab, config_dict, area_keyword_it
     # if debug.enabled:
     #     print(f"[IBON EXTRACT DEBUG] Total extracted areas: {len(areas_data)}")
 
-    # Phase 2: Filter areas (disabled, sold out, insufficient seats)
-    valid_areas = []
-
-    for area in areas_data:
-        # Skip disabled areas
-        if area['disabled']:
-            debug.log(f"[ibon] 跳過: {area['areaName']}")
-            continue
-
-        # 同時檢查區域名稱、票價與內容
-        row_text = area['areaName'] + ' ' + area.get('price', '') + ' ' + util.remove_html_tags(area['innerHTML'])
-
-        # Skip sold out areas
-        if '已售完' in area['seatText']:
-            debug.log(f"[ibon] 已售完: {area['areaName']}")
-            continue
-
-        # Check exclude keywords
-        if util.reset_row_text_if_match_keyword_exclude(config_dict, row_text):
-            debug.log(f"[ibon] 排除: {area['areaName']}")
-            continue
-
-        # Check remaining seat count
-        seat_text = area['seatText']
-        if seat_text.isdigit():
-            remaining_seats = int(seat_text)
-            if remaining_seats < ticket_number:
-                debug.log(f"[ibon] 座位不足: {area['areaName']} ({remaining_seats}/{ticket_number})")
-                continue
-
-        valid_areas.append(area)
-
-    debug.log(f"[ibon] 有效區域: {len(valid_areas)}")
-
-    # Phase 3: Keyword matching with early return pattern (T010-T016)
-    matched_areas = []
-    target_found = False
-
-    if area_keyword_item and len(area_keyword_item) > 0:
-        try:
-            # NOTE: area_keyword_item is already a SINGLE keyword string from upper layer
-            # Upper layer (nodriver_ibon_main) splits the keyword string by wrapping it in
-            # brackets and parsing with json.loads (not a plain comma split):
-            #   Input: "\"5600\",\"5,600\""
-            #   After JSON: ["5600", "5,600"]
-            #   This function is called once per keyword: "5600" or "5,600"
-            #
-            # DO NOT split by comma again here, or "5,600" becomes ['5', '600'] (BUG!)
-            # Only support space-separated AND logic within each keyword
-
-            area_keyword_clean = area_keyword_item.strip()
-            if area_keyword_clean.startswith('"') and area_keyword_clean.endswith('"'):
-                area_keyword_clean = area_keyword_clean[1:-1]
-
-            # Treat the entire string as a single keyword
-            keyword_item = util.format_keyword_string(area_keyword_clean)
-
-            if debug.enabled:
-                debug.log(f"[IBON EVENT AREA KEYWORD] Checking keyword: {keyword_item}")
-                debug.log(f"[IBON EVENT AREA KEYWORD] Total valid areas: {len(valid_areas)}")
-                if len(valid_areas) > 0:
-                    debug.log(f"[IBON EVENT AREA KEYWORD] First 5 areas: {[a['areaName'] for a in valid_areas[:5]]}")
-
-            # Check all areas for this keyword
-            for area in valid_areas:
-                row_text = area['areaName'] + ' ' + area.get('price', '') + ' ' + util.remove_html_tags(area['innerHTML'])
-                row_text = util.format_keyword_string(row_text)
-
-                # Support AND logic with space-separated sub-keywords
-                # Example: "VIP 區" → ['VIP', '區'] → must match both
-                sub_keywords = [kw.strip() for kw in keyword_item.split(' ') if kw.strip()]
-                is_match = all(sub_kw.lower() in row_text.lower() for sub_kw in sub_keywords)
-
-                # Collect every area this keyword hits: the select order
-                # (from bottom to top / center / random) picks among them below.
-                # Stopping at the first hit always took the top one (#416).
-                if is_match:
-                    matched_areas.append(area)
-                    target_found = True
-
-            if target_found:
-                debug.log(f"[IBON EVENT AREA KEYWORD] Keyword '{keyword_item}' matched "
-                          f"{len(matched_areas)} area(s): {[a['areaName'] for a in matched_areas]}")
-
-            # All keywords failed log
-            if not target_found:
-                debug.log(f"[IBON EVENT AREA KEYWORD] Keyword '{keyword_item}' failed to match")
-        except Exception as e:
-            debug.log(f"[IBON EVENT AREA] Keyword parse error: {e}")
-            debug.log(f"[IBON EVENT AREA] Treating as 'all keywords failed'")
-            matched_areas = []  # Let Feature 003 fallback logic handle this
-    else:
-        matched_areas = valid_areas
-
-    if not target_found:
-        debug.log(f"[IBON EVENT AREA] Total matched areas: {len(matched_areas)}")
-
-    # T022-T024: Conditional fallback based on area_auto_fallback switch
-    if len(matched_areas) == 0 and area_keyword_item and len(area_keyword_item) > 0:
-        if area_auto_fallback:
-            # T022: Fallback enabled - use all valid areas
-            debug.log(f"[IBON EVENT AREA FALLBACK] area_auto_fallback=true, triggering auto fallback")
-            debug.log(f"[IBON EVENT AREA FALLBACK] Selecting available area based on area_select_order='{auto_select_mode}'")
-            matched_areas = valid_areas
-        else:
-            # T023: Fallback disabled - strict mode (no selection, will reload)
-            debug.log(f"[IBON EVENT AREA FALLBACK] area_auto_fallback=false, fallback is disabled")
-            debug.log(f"[IBON EVENT AREA SELECT] No area selected, will reload page and retry")
-            # T024: No available options after keyword matching failed
-            if len(valid_areas) == 0:
-                debug.log(f"[IBON EVENT AREA FALLBACK] No available options after exclusion")
-            is_need_refresh = True
-            return is_need_refresh, False
-
-    # Phase 4: Select target area based on mode
-    target_area = util.get_target_item_from_matched_list(matched_areas, auto_select_mode)
-
+    # Phase 2-4: Filter, match the keyword, select by mode
+    target_area = _ibon_pick_area(areas_data, area_keyword_item, config_dict, "[IBON EVENT AREA]")
     if not target_area:
-        is_need_refresh = True
-        debug.log("[ibon] 選擇失敗")
-        return is_need_refresh, False
-
-    debug.log(f"[ibon] 已選: {target_area['areaName']}")
+        return True, False
 
     # Phase 5: Click target area using CDP
     try:
@@ -1333,56 +1321,8 @@ async def nodriver_ibon_event_area_auto_select(tab, config_dict, area_keyword_it
             debug.log(f"[NEW EVENT CDP CLICK] No backend_node_id available for TR")
             return is_need_refresh, is_price_assign_by_bot
 
-        # Request document first
         try:
-            document = await tab.send(cdp.dom.get_document(depth=-1, pierce=True))
-            debug.log(f"[NEW EVENT CDP CLICK] Requested document with pierce=True")
-        except Exception as doc_exc:
-            debug.log(f"[NEW EVENT CDP CLICK] Document request failed: {doc_exc}")
-            return is_need_refresh, is_price_assign_by_bot
-
-        # Convert backend_node_id to node_id
-        try:
-            result = await tab.send(cdp.dom.push_nodes_by_backend_ids_to_frontend(backend_node_ids=[backend_node_id]))
-            node_ids = result if isinstance(result, list) else (result.node_ids if hasattr(result, 'node_ids') else [])
-
-            if not node_ids or len(node_ids) == 0:
-                debug.log(f"[NEW EVENT CDP CLICK] Failed to convert backend_node_id to node_id")
-                return is_need_refresh, is_price_assign_by_bot
-
-            node_id = node_ids[0]
-
-            debug.log(f"[NEW EVENT CDP CLICK] Node ID: {node_id}")
-
-            # Scroll into view
-            try:
-                await tab.send(cdp.dom.scroll_into_view_if_needed(node_id=node_id))
-                debug.log(f"[NEW EVENT CDP CLICK] Scrolled element into view")
-            except Exception as e:
-                debug.log(f"[NEW EVENT CDP CLICK] Scroll warning: {e}")
-
-            # Focus element
-            try:
-                await tab.send(cdp.dom.focus(node_id=node_id))
-                debug.log(f"[NEW EVENT CDP CLICK] Focused element")
-            except Exception as e:
-                debug.log(f"[NEW EVENT CDP CLICK] Focus warning: {e}")
-
-            # Get box model
-            box_model = await tab.send(cdp.dom.get_box_model(node_id=node_id))
-            debug.log(f"[NEW EVENT CDP CLICK] Got box model")
-
-            # Calculate center point
-            content_quad = box_model.content if hasattr(box_model, 'content') else box_model.model.content
-            x = (content_quad[0] + content_quad[2]) / 2
-            y = (content_quad[1] + content_quad[5]) / 2
-
-            debug.log(f"[NEW EVENT CDP CLICK] Click position: ({x:.1f}, {y:.1f})")
-
-            # Execute mouse click
-            await tab.mouse_click(x, y)
-
-            debug.log(f"[NEW EVENT CDP CLICK] Mouse click executed successfully")
+            await _ibon_click_backend_node(tab, backend_node_id)
 
             # Wait for navigation
             await tab.sleep(1.5)
@@ -1404,6 +1344,192 @@ async def nodriver_ibon_event_area_auto_select(tab, config_dict, area_keyword_it
             traceback.print_exc()
 
     return is_need_refresh, is_price_assign_by_bot
+
+def _ibon_pick_area(areas_data, area_keyword_item, config_dict, tag):
+    """Pick the area to click, or None when nothing matches.
+
+    area_keyword_item is ONE keyword: the caller already split the setting. Do
+    not split it by comma again, "5,600" is a price. Its words are ANDed. Every
+    area it hits is collected, because the select order (top / bottom / center /
+    random) picks among them (#416).
+
+    A miss never falls back here: only the caller knows whether another keyword
+    is left. It falls back by asking again with an empty keyword.
+    """
+    debug = util.create_debug_logger(config_dict)
+    mode = config_dict["area_auto_select"]["mode"]
+    ticket_number = config_dict["ticket_number"]
+
+    valid_areas = []  # (area, text to match)
+    for area in areas_data:
+        name = area['areaName']
+        seat_text = area['seatText']
+        row_text = name + ' ' + area.get('price', '') + ' ' + util.remove_html_tags(area['innerHTML'])
+
+        if area['disabled']:
+            debug.log(f"[ibon] 跳過: {name}")
+        elif '已售完' in seat_text:
+            debug.log(f"[ibon] 已售完: {name}")
+        elif util.reset_row_text_if_match_keyword_exclude(config_dict, row_text):
+            debug.log(f"[ibon] 排除: {name}")
+        elif seat_text.isdigit() and int(seat_text) < ticket_number:
+            debug.log(f"[ibon] 座位不足: {name} ({seat_text}/{ticket_number})")
+        else:
+            valid_areas.append((area, util.format_keyword_string(row_text).lower()))
+    debug.log(f"[ibon] 有效區域: {len(valid_areas)}")
+
+    matched_areas = [area for area, _ in valid_areas]
+    if area_keyword_item:
+        keyword = area_keyword_item.strip()
+        if keyword.startswith('"') and keyword.endswith('"'):
+            keyword = keyword[1:-1]
+        words = util.format_keyword_string(keyword).lower().split()
+        hits = [area for area, text in valid_areas if all(word in text for word in words)]
+        debug.log(f"{tag} Keyword '{keyword}' matched {len(hits)} area(s): {[a['areaName'] for a in hits]}")
+
+        if not hits:
+            return None
+        matched_areas = hits
+
+    target_area = util.get_target_item_from_matched_list(matched_areas, mode)
+    debug.log(f"{tag} Selected area: {target_area['areaName'] if target_area else None}")
+    return target_area
+
+async def _ibon_click_backend_node(tab, backend_node_id):
+    """Click the center of a node known only by its DOMSnapshot backend id.
+
+    The CDP DOM calls take the backend id directly. Never fetch the full tree
+    (get_document depth=-1) to translate it: on a deeply nested page Chrome
+    fails with "CBOR: stack limit exceeded" and the area is never clicked (#461).
+    """
+    for prepare in (cdp.dom.scroll_into_view_if_needed, cdp.dom.focus):
+        try:
+            await tab.send(prepare(backend_node_id=backend_node_id))
+        except Exception:
+            pass  # already in view, or not focusable
+
+    box_model = await tab.send(cdp.dom.get_box_model(backend_node_id=backend_node_id))
+    quad = box_model.content
+    await tab.mouse_click((quad[0] + quad[2]) / 2, (quad[1] + quad[5]) / 2)
+
+async def _ibon_new_event_eval(tab, debug, script, await_promise=False):
+    """Run a /NewEvent/ script; None when the page is gone or does not answer."""
+    try:
+        run = asyncio.shield(tab.evaluate(script, await_promise=await_promise))
+        return await asyncio.wait_for(run, timeout=10)
+    except Exception as exc:
+        debug.log(f"[IBON NEW EVENT] Page script failed: {type(exc).__name__}: {exc}")
+        return None
+
+def _ibon_new_event_choose(rows, config_dict):
+    """Stage 5: every keyword gets its turn before the fallback picks by order."""
+    tag = "[IBON NEW EVENT]"
+    setting = config_dict["area_auto_select"]["area_keyword"].strip()
+    for keyword in util.parse_keyword_string_to_array(setting):
+        area = _ibon_pick_area(rows, keyword, config_dict, tag)
+        if area:
+            return area
+    # Tests the setting, not the list: a keyword that cannot be read is no match.
+    if setting:
+        is_fallback = config_dict.get("area_auto_fallback", False)
+        util.create_debug_logger(config_dict).log(f"{tag} No keyword matched, area_auto_fallback={is_fallback}")
+        if not is_fallback:
+            return None
+    return _ibon_pick_area(rows, "", config_dict, tag)
+
+async def _ibon_new_event_refresh(tab, config_dict):
+    """Stage 3: wait out the reload interval, then update the areas in place."""
+    debug = util.create_debug_logger(config_dict)
+    if not is_page_reload_enabled(config_dict, debug, "IBON NEW EVENT"):
+        await asyncio_sleep_with_pause_check(0.5, config_dict)
+        return
+    if not await wait_before_reload(tab, util.get_reload_interval(config_dict), config_dict):
+        return
+    updated = await _ibon_new_event_eval(tab, debug, CONST_IBON_NEW_EVENT_REFRESH_JS, await_promise=True)
+    debug.log(f"[IBON NEW EVENT] Areas updated: {updated}")
+    # One slow answer is no reason to give up the page at on-sale time.
+    _state["new_event_failed_updates"] = _state["new_event_failed_updates"] + 1 if updated is False else 0
+    if _state["new_event_failed_updates"] >= 2 and not await check_and_handle_pause(config_dict):
+        _state["new_event_failed_updates"] = 0
+        await tab.reload()
+
+async def _ibon_new_event_press_next(tab, config_dict):
+    """Stage 10: press next once, then give ibon time to answer it."""
+    if await _ibon_leave_submit_to_user(tab, config_dict):
+        return
+    wait = CONST_IBON_NEW_EVENT_ANSWER_SEC if _state["new_event_next_unanswered"] else 1
+    if time.monotonic() - _state["new_event_next_at"] < wait:
+        return
+    # Set first: a refusal can alert before the click returns.
+    _state["new_event_next_unanswered"] = True
+    _state["new_event_next_at"] = time.monotonic()
+    debug = util.create_debug_logger(config_dict)
+    pressed = await _ibon_new_event_eval(tab, debug, CONST_IBON_NEW_EVENT_NEXT_JS)
+    debug.log(f"[IBON NEW EVENT] Next pressed: {pressed}")
+    if not pressed:
+        _state["new_event_next_unanswered"] = False
+    elif not _state["played_sound_ticket"]:
+        _state["played_sound_ticket"] = True
+        if config_dict["advanced"]["play_sound"]["ticket"]:
+            play_sound_while_ordering(config_dict)
+
+async def _ibon_new_event_wait_for_areas(tab, config_dict):
+    """Stage 3: the areas are not on the page yet; reload it if they never come."""
+    debug = util.create_debug_logger(config_dict)
+    if _state["new_event_blank_since"] is None:
+        _state["new_event_blank_since"] = time.monotonic()
+    if time.monotonic() - _state["new_event_blank_since"] < CONST_IBON_NEW_EVENT_BLANK_SEC:
+        return
+    if is_page_reload_enabled(config_dict, debug, "IBON NEW EVENT"):
+        debug.log("[IBON NEW EVENT] The areas never loaded, reloading the page")
+        _state["new_event_blank_since"] = None
+        await tab.reload()
+
+async def nodriver_ibon_new_event(tab, config_dict):
+    """One pass over the /NewEvent/ page: pick an area, set the count, go on.
+
+    Computer-assigned seats only. Choosing seats on the map and any count the
+    bot did not set itself are left to the user.
+
+    Args:
+        tab: Zendriver tab object
+        config_dict: Configuration dictionary
+    """
+    if await check_and_handle_pause(config_dict):
+        return
+    debug = util.create_debug_logger(config_dict)
+
+    rows = await _ibon_new_event_eval(tab, debug, CONST_IBON_NEW_EVENT_ROWS_JS)
+    if not rows:
+        await _ibon_new_event_wait_for_areas(tab, config_dict)
+        return
+    _state["new_event_blank_since"] = None
+
+    if any(row["count"] is None and not row["disabled"] for row in rows):
+        if _state["new_event_seat_map_told"] != tab.target.url:
+            _state["new_event_seat_map_told"] = tab.target.url
+            print("[IBON] This page is in seat map mode (自行選位). Please pick the seats by hand.")
+            if config_dict["advanced"]["play_sound"]["ticket"]:
+                play_sound_while_ordering(config_dict)
+        return
+
+    picked = [[row["areaName"], row["count"]] for row in rows if row["count"]]
+    if not picked:
+        area = _ibon_new_event_choose(rows, config_dict)
+        count = 0
+        if area:
+            script = CONST_IBON_NEW_EVENT_SET_COUNT_JS % (
+                rows.index(area), json.dumps(area["areaName"]), config_dict["ticket_number"])
+            count = await _ibon_new_event_eval(tab, debug, script, await_promise=True)
+            debug.log(f"[IBON NEW EVENT] {area['areaName']}: {count} ticket(s) selected")
+        if not count:
+            await _ibon_new_event_refresh(tab, config_dict)
+            return
+        picked = _state["new_event_picked"] = [[area["areaName"], count]]
+        _state["new_event_next_unanswered"] = False
+
+    if picked == _state["new_event_picked"]:
+        await _ibon_new_event_press_next(tab, config_dict)
 
 async def nodriver_ibon_area_auto_select(tab, config_dict, area_keyword_item=""):
     """
@@ -1428,7 +1554,6 @@ async def nodriver_ibon_area_auto_select(tab, config_dict, area_keyword_item="")
 
     debug = util.create_debug_logger(config_dict)
     auto_select_mode = config_dict["area_auto_select"]["mode"]
-    area_auto_fallback = config_dict.get('area_auto_fallback', False)  # T021: Safe access for new field
     ticket_number = config_dict["ticket_number"]
 
     is_price_assign_by_bot = False
@@ -1782,138 +1907,14 @@ async def nodriver_ibon_area_auto_select(tab, config_dict, area_keyword_item="")
         debug.log("[AREA EXTRACT] No areas found on page")
         return True, False
 
-    # Phase 2: Filter areas (disabled, sold out, insufficient seats)
-    valid_areas = []
-
-    for area in areas_data:
-        # Skip disabled areas
-        if area['disabled']:
-            debug.log(f"[ibon] 跳過: {area['areaName']}")
-            continue
-
-        # 同時檢查區域名稱、票價與內容
-        row_text = area['areaName'] + ' ' + area.get('price', '') + ' ' + util.remove_html_tags(area['innerHTML'])
-
-        # Skip sold out areas
-        if '已售完' in area['seatText']:
-            debug.log(f"[ibon] 已售完: {area['areaName']}")
-            continue
-
-        if 'disabled' in area['innerHTML'].lower() or 'sold-out' in area['innerHTML'].lower():
-            debug.log(f"[ibon] 跳過: {area['areaName']}")
-            continue
-
-        # Skip description rows (not actual seat areas)
-        if row_text in ["座位已被選擇", "座位已售出", "舞台區域"]:
-            continue
-
-        # Check exclude keywords
-        if util.reset_row_text_if_match_keyword_exclude(config_dict, row_text):
-            debug.log(f"[ibon] 排除: {area['areaName']}")
-            continue
-
-        # Check remaining seat count
-        seat_text = area['seatText']
-        if seat_text.isdigit():
-            remaining_seats = int(seat_text)
-            if remaining_seats < ticket_number:
-                debug.log(f"[ibon] 座位不足: {area['areaName']} ({remaining_seats}/{ticket_number})")
-                continue
-
-        valid_areas.append(area)
-
-    debug.log(f"[ibon] 有效區域: {len(valid_areas)}")
-
-    # Phase 3: Keyword matching with early return pattern (T010-T016)
-    matched_areas = []
-    target_found = False
-
-    if area_keyword_item and len(area_keyword_item) > 0:
-        try:
-            # NOTE: area_keyword_item is already a SINGLE keyword string from upper layer
-            # Upper layer (nodriver_ibon_main) splits the keyword string by wrapping it in
-            # brackets and parsing with json.loads (not a plain comma split):
-            #   Input: "\"5600\",\"5,600\""
-            #   After JSON: ["5600", "5,600"]
-            #   This function is called once per keyword: "5600" or "5,600"
-            #
-            # DO NOT split by comma again here, or "5,600" becomes ['5', '600'] (BUG!)
-            # Only support space-separated AND logic within each keyword
-
-            area_keyword_clean = area_keyword_item.strip()
-            if area_keyword_clean.startswith('"') and area_keyword_clean.endswith('"'):
-                area_keyword_clean = area_keyword_clean[1:-1]
-
-            # Treat the entire string as a single keyword
-            keyword_item = util.format_keyword_string(area_keyword_clean)
-
-            debug.log(f"[IBON AREA KEYWORD] Checking keyword: {keyword_item}")
-
-            # Check all areas for this keyword
-            for area in valid_areas:
-                row_text = area['areaName'] + ' ' + area.get('price', '') + ' ' + util.remove_html_tags(area['innerHTML'])
-                row_text = util.format_keyword_string(row_text)
-
-                # Support AND logic with space-separated sub-keywords
-                # Example: "VIP 區" → ['VIP', '區'] → must match both
-                sub_keywords = [kw.strip() for kw in keyword_item.split(' ') if kw.strip()]
-                is_match = all(sub_kw.lower() in row_text.lower() for sub_kw in sub_keywords)
-
-                # Collect every area this keyword hits: the select order
-                # (from bottom to top / center / random) picks among them below.
-                # Stopping at the first hit always took the top one (#416).
-                if is_match:
-                    matched_areas.append(area)
-                    target_found = True
-
-            if target_found:
-                debug.log(f"[IBON AREA KEYWORD] Keyword '{keyword_item}' matched "
-                          f"{len(matched_areas)} area(s): {[a['areaName'] for a in matched_areas]}")
-
-            # All keywords failed log
-            if not target_found:
-                debug.log(f"[IBON AREA KEYWORD] Keyword '{keyword_item}' failed to match")
-        except Exception as e:
-            debug.log(f"[IBON AREA] Keyword parse error: {e}")
-            debug.log(f"[IBON AREA] Treating as 'all keywords failed'")
-            matched_areas = []  # Let Feature 003 fallback logic handle this
-    else:
-        matched_areas = valid_areas
-
-    if not target_found:
-        debug.log(f"[IBON AREA] Total matched areas: {len(matched_areas)}")
-
-    # T022-T024: Conditional fallback based on area_auto_fallback switch
-    if len(matched_areas) == 0 and area_keyword_item and len(area_keyword_item) > 0:
-        if area_auto_fallback:
-            # T022: Fallback enabled - use all valid areas
-            debug.log(f"[IBON AREA FALLBACK] area_auto_fallback=true, triggering auto fallback")
-            debug.log(f"[IBON AREA FALLBACK] Selecting available area based on area_select_order='{auto_select_mode}'")
-            matched_areas = valid_areas
-        else:
-            # T023: Fallback disabled - strict mode (no selection, will reload)
-            debug.log(f"[IBON AREA FALLBACK] area_auto_fallback=false, fallback is disabled")
-            debug.log(f"[IBON AREA SELECT] No area selected, will reload page and retry")
-            # T024: No available options after keyword matching failed
-            if len(valid_areas) == 0:
-                debug.log(f"[IBON AREA FALLBACK] No available options after exclusion")
-            is_need_refresh = True
-            return is_need_refresh, False
-
-    # Phase 4: Select target area based on mode
-    target_area = util.get_target_item_from_matched_list(matched_areas, auto_select_mode)
-
+    # Phase 2-4: Filter, match the keyword, select by mode
+    selectable_areas = [
+        area for area in areas_data
+        if 'disabled' not in area['innerHTML'].lower() and 'sold-out' not in area['innerHTML'].lower()
+    ]
+    target_area = _ibon_pick_area(selectable_areas, area_keyword_item, config_dict, "[IBON AREA]")
     if not target_area:
-        is_need_refresh = True
-        debug.log("[RESULT] Failed to select target area, refresh needed")
-        return is_need_refresh, False
-
-    # T013 equivalent: Log selected area with selection type
-    if debug.enabled:
-        is_keyword_match = (area_keyword_item and len(area_keyword_item) > 0 and len(matched_areas) < len(valid_areas))
-        selection_type = "keyword match" if is_keyword_match else "fallback"
-        debug.log(f"[IBON AREA SELECT] Selected area: {target_area['areaName']} ({selection_type})")
-        debug.log(f"[TARGET] Selected area: {target_area['areaName']} (index: {target_area['index']}, id: {target_area['id']})")
+        return True, False
 
     # Phase 5: Click target area using CDP real-time coordinates
     try:
@@ -1925,44 +1926,8 @@ async def nodriver_ibon_area_auto_select(tab, config_dict, area_keyword_item="")
         if not backend_node_id:
             debug.log(f"[CDP CLICK] No backend_node_id available for TR")
         else:
-            # Request document first (required for pushNodesByBackendIdsToFrontend)
             try:
-                document = await tab.send(cdp.dom.get_document(depth=-1, pierce=True))
-            except Exception as doc_exc:
-                debug.log(f"[CDP CLICK] Document request failed: {doc_exc}")
-                return is_need_refresh, is_price_assign_by_bot
-
-            # Convert backend_node_id to node_id using pushNodesByBackendIdsToFrontend
-            try:
-                result = await tab.send(cdp.dom.push_nodes_by_backend_ids_to_frontend(backend_node_ids=[backend_node_id]))
-                node_ids = result if isinstance(result, list) else (result.node_ids if hasattr(result, 'node_ids') else [])
-
-                if not node_ids or len(node_ids) == 0:
-                    debug.log(f"[CDP CLICK] Failed to convert backend_node_id to node_id")
-                    return is_need_refresh, is_price_assign_by_bot
-
-                node_id = node_ids[0]
-
-                # Scroll into view
-                try:
-                    await tab.send(cdp.dom.scroll_into_view_if_needed(node_id=node_id))
-                except Exception:
-                    pass  # Scroll not always needed
-
-                # Focus element (ignore focus warnings)
-                try:
-                    await tab.send(cdp.dom.focus(node_id=node_id))
-                except Exception:
-                    pass  # Element may not be focusable
-
-                # Get real-time box model and click
-                box_model = await tab.send(cdp.dom.get_box_model(node_id=node_id))
-                content_quad = box_model.content if hasattr(box_model, 'content') else box_model.model.content
-                x = (content_quad[0] + content_quad[2]) / 2
-                y = (content_quad[1] + content_quad[5]) / 2
-
-                # Execute mouse click
-                await tab.mouse_click(x, y)
+                await _ibon_click_backend_node(tab, backend_node_id)
 
                 # Wait for navigation
                 await tab.sleep(random.uniform(0.5, 0.8))
@@ -2535,7 +2500,9 @@ async def nodriver_ibon_keyin_captcha_code(tab, answer="", auto_submit=False, co
 
                     # Remove alert handler
                     try:
-                        tab.remove_handlers(cdp.page.JavascriptDialogOpening)
+                        # Only this one: without the handler argument zendriver
+                        # drops the global alert handler as well.
+                        tab.remove_handlers(cdp.page.JavascriptDialogOpening, handle_submit_dialog)
                     except:
                         pass
                 else:
@@ -2736,6 +2703,11 @@ async def nodriver_ibon_auto_ocr(tab, config_dict, ocr, away_from_keyboard_enabl
 
             if not away_from_keyboard_enable:
                 await nodriver_ibon_keyin_captcha_code(tab, config_dict=config_dict)
+                # The next pass would read the same image and miss again. Once
+                # the user has typed something, the image is theirs.
+                state = await _ibon_order_page_state(tab)
+                if state and state["unanswered"]:
+                    await nodriver_ibon_refresh_captcha(tab, config_dict)
             else:
                 is_need_redo_ocr = True
                 if previous_answer != ocr_answer:
@@ -2765,9 +2737,11 @@ async def nodriver_ibon_captcha(tab, config_dict, ocr):
     is_captcha_sent = False
 
     if not config_dict["ocr_captcha"]["enable"]:
-        # Manual mode: focus captcha field if present; proceed only when no captcha on page
+        # Manual mode: focus captcha field if present; proceed only when no captcha on page.
+        # With auto-submit off the caller hands the page over instead of pressing
+        # the button, so an unanswered captcha must not hold it back.
         is_editing, _ = await nodriver_ibon_keyin_captcha_code(tab, config_dict=config_dict)
-        is_captcha_sent = not is_editing
+        is_captcha_sent = not is_editing or not config_dict["ocr_captcha"]["force_submit"]
     else:
         # Auto OCR mode
         previous_answer = None
@@ -2834,9 +2808,58 @@ async def nodriver_ibon_captcha(tab, config_dict, ocr):
 
     return is_captcha_sent
 
+async def _ibon_order_page_state(tab):
+    """CONST_IBON_ORDER_PAGE_JS as a dict, None when the page cannot be read."""
+    try:
+        state = await tab.evaluate(CONST_IBON_ORDER_PAGE_JS)
+    except Exception:
+        return None
+    return state if isinstance(state, dict) else None
+
+async def _ibon_leave_submit_to_user(tab, config_dict):
+    """Stage 10: True when auto-submit is off and the button must not be pressed.
+
+    The page then belongs to the user (_ibon_is_left_to_user), unless OCR has
+    not answered the captcha yet: that is left for the next pass.
+    """
+    if config_dict["ocr_captcha"]["force_submit"]:
+        return False
+    state = await _ibon_order_page_state(tab)
+    if state is None or (state["unanswered"] and config_dict["ocr_captcha"]["enable"]):
+        return True
+    _state["manual_submit_page"] = state["page"]
+    _state["manual_submit_refused"] = False
+    if _state.get("manual_submit_told") != state["page"]:
+        _state["manual_submit_told"] = state["page"]
+        print("[IBON] Auto-submit is off. The page is filled in; please check it and submit by hand.")
+        if config_dict["advanced"]["play_sound"]["ticket"]:
+            play_sound_while_ordering(config_dict)
+    return True
+
+async def _ibon_is_left_to_user(tab, config_dict):
+    """Stage 3: True while a filled page waits for the user to submit it.
+
+    Another pass would undo the user's changes. A reload or another page ends
+    the wait; so does an alert, ibon's answer to a refused submit.
+    """
+    if not _state["manual_submit_page"]:
+        return False
+    if not config_dict["ocr_captcha"]["force_submit"]:
+        if _state["manual_submit_refused"]:
+            # ibon swaps the captcha image by itself after the alert closes.
+            await asyncio_sleep_with_pause_check(random.uniform(0.8, 1.2), config_dict)
+        else:
+            state = await _ibon_order_page_state(tab)
+            if state is None or state["page"] == _state["manual_submit_page"]:
+                return True
+    _state["manual_submit_page"] = ""
+    _state["manual_submit_refused"] = False
+    return False
+
 async def nodriver_ibon_purchase_button_press(tab, config_dict):
     """
-    Click the ibon purchase/next button after captcha is filled
+    Click the ibon purchase/next button after captcha is filled.
+    With auto-submit off the button is left to the user.
 
     Args:
         tab: NoDriver tab object
@@ -2847,6 +2870,9 @@ async def nodriver_ibon_purchase_button_press(tab, config_dict):
     """
     debug = util.create_debug_logger(config_dict)
     is_button_clicked = False
+
+    if await _ibon_leave_submit_to_user(tab, config_dict):
+        return False
 
     try:
         # Primary selector: #ticket-wrap > a.btn
@@ -3118,7 +3144,7 @@ async def nodriver_ibon_navigate_on_sold_out(tab, config_dict):
         url_lower = url.lower()
 
         # New format: ticket.ibon.com.tw/EventBuy/{eventId}/{sessionId}/{areaId}
-        if '/eventbuy/' in url_lower and 'ticket.ibon.com.tw' in url_lower:
+        if '/eventbuy/' in url_lower and util.is_site_url(url, 'ticket.ibon.com.tw'):
             parts = url.split('/')
             # URL: https://ticket.ibon.com.tw/EventBuy/xxx/yyy/zzz
             # parts: ['https:', '', 'ticket.ibon.com.tw', 'EventBuy', 'eventId', 'sessionId', 'areaId']
@@ -3636,6 +3662,21 @@ async def nodriver_tour_ibon_event_detail(tab, config_dict):
 
     return is_button_clicked
 
+async def _tour_ibon_leave_submit_to_user(tab, config_dict, button_text):
+    """Stage 10: _ibon_leave_submit_to_user for a tour.ibon order button.
+
+    A button that is missing or still disabled (no count set, form not valid)
+    is not the user's turn yet; the next pass fills the page again.
+    """
+    if config_dict["ocr_captcha"]["force_submit"]:
+        return False
+    if await tab.evaluate(f'''
+        (() => Array.from(document.querySelectorAll('button')).some(
+            (btn) => btn.textContent.includes({json.dumps(button_text)}) && !btn.disabled))()
+    '''):
+        await _ibon_leave_submit_to_user(tab, config_dict)
+    return True
+
 async def nodriver_tour_ibon_options(tab, config_dict):
     """
     Handle tour.ibon.com.tw options page (/event/{eventId}/options)
@@ -3714,6 +3755,9 @@ async def nodriver_tour_ibon_options(tab, config_dict):
 
         # Step 2: Click the ENABLED "加入訂購" button (only enabled after quantity selected)
         await asyncio.sleep(0.3)
+
+        if await _tour_ibon_leave_submit_to_user(tab, config_dict, "加入訂購"):
+            return False
 
         try:
             result = await tab.evaluate('''
@@ -3882,6 +3926,9 @@ async def nodriver_tour_ibon_checkout(tab, config_dict):
         # Step 3: Click submit button (下一步) - wait for validation to complete
         await asyncio.sleep(0.5)
 
+        if await _tour_ibon_leave_submit_to_user(tab, config_dict, "下一步"):
+            return False
+
         try:
             result = await tab.evaluate('''
                 (function() {
@@ -3906,11 +3953,81 @@ async def nodriver_tour_ibon_checkout(tab, config_dict):
 
     return is_form_submitted
 
+async def _ibon_handle_login_page(tab, config_dict):
+    """Re-apply the ibonqware cookie on the login page, or leave it to the user.
+
+    Leaving the page without a usable cookie sends the user round in circles:
+    login page -> home page -> configured event page -> login page (#460).
+    """
+    if _state["login_left_to_user"]:
+        return
+
+    debug = util.create_debug_logger(config_dict)
+    now = time.time()
+    recent = [t for t in _state["login_attempt_times"]
+              if now - t < CONST_IBON_LOGIN_RETRY_WINDOW_SEC]
+
+    login_result = {'success': False, 'reason': 'retry_limit'}
+    if len(recent) < CONST_IBON_LOGIN_RETRY_LIMIT:
+        debug.log("[IBON LOGIN] Re-authenticating with cookie...")
+        login_result = await nodriver_ibon_login(tab, config_dict, getattr(tab, 'browser', None))
+
+    if not login_result['success']:
+        _state["login_left_to_user"] = True
+        debug.log(f"[IBON LOGIN] Cookie login not possible: {login_result['reason']}")
+        print("[IBON LOGIN] Please log in manually on this page, or update the ibonqware cookie in settings.")
+        return
+
+    _state["login_attempt_times"] = recent + [now]
+
+    # Navigate to ticket.ibon.com.tw homepage so the server can process the
+    # cookie and establish a session. Do NOT navigate to the targeturl (/login)
+    # directly -- that SSO endpoint redirects back to huiwan when there is
+    # no existing session, causing an infinite redirect loop.
+    debug.log("[IBON LOGIN] Navigating to ibon base URL to activate cookie session")
+    try:
+        await tab.get("https://ticket.ibon.com.tw/")
+        await asyncio.sleep(random.uniform(1.5, 2.0))
+        await dismiss_pending_ibon_dialog(tab, config_dict)
+    except Exception as e:
+        debug.log(f"[IBON LOGIN] Navigation to ibon base failed: {e}")
+
+def _get_captcha_ocr(config_dict):
+    """The iBon captcha model, loaded once and kept until its settings change.
+
+    None when OCR is off or no model loads; the captcha is then left to the user.
+    """
+    ocr_config = config_dict.get("ocr_captcha", {})
+    if not ocr_config.get("enable", False):
+        return None
+
+    key = (ocr_config.get("use_universal", True), ocr_config.get("path", ""),
+           ocr_config.get("beta", False))
+    if _state.get("ocr_key") != key:
+        ocr = None
+        try:
+            import ocr_engine
+            ocr = create_universal_ocr(config_dict)
+            if ocr is None:
+                ocr = ocr_engine.CaptchaOcr(beta=ocr_config.get("beta", False))
+                ocr.set_ranges(0)
+            warm_up_ocr(ocr)
+        except Exception as exc:
+            debug = util.create_debug_logger(config_dict)
+            debug.log(f"[IBON] OCR init error: {exc}")
+        _state["ocr"] = ocr
+        _state["ocr_key"] = key
+    return _state["ocr"]
+
+
 async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
     # 函數開始時檢查暫停
     if await check_and_handle_pause(config_dict):
         return False
     _ensure_state()
+
+    # Load the model on the first iBon page, not on the captcha page.
+    _get_captcha_ocr(config_dict)
 
     # Check if kicked to login page (Cookie/Session expired)
     debug = util.create_debug_logger(config_dict)
@@ -3918,9 +4035,12 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
     # Lazy-register alert handler (no-op if already registered by goto_homepage)
     await register_ibon_alert_handler(tab, config_dict)
 
+    if await _ibon_is_left_to_user(tab, config_dict):
+        return False
+
     # Queue-IT detection: track enter/exit time for diagnostics
     url_lower = url.lower()
-    if 'queue-it.net' in url_lower:
+    if util.is_site_url(url, 'queue-it.net'):
         if _state.get("queue_it_enter_time") is None:
             import time as _time
             _state["queue_it_enter_time"] = _time.time()
@@ -3938,7 +4058,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
 
     # Detect login page patterns
     # Support both patterns: /huiwan/loginhuiwan and /huiwan//loginhuiwan (with double slash)
-    if 'huiwan.ibon.com.tw' in url_lower and 'loginhuiwan' in url_lower:
+    if util.is_site_url(url, 'huiwan.ibon.com.tw') and 'loginhuiwan' in url_lower:
         is_login_page = True
         # Extract target URL from query parameter
         if 'targeturl=' in url.lower():
@@ -3955,34 +4075,10 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
             if target_url:
                 debug.log(f"[IBON LOGIN] Target URL: {target_url}")
 
-    # If kicked to login page, re-login and redirect back
     if is_login_page:
-        debug.log("[IBON LOGIN] Re-authenticating with cookie...")
-
-        # Re-execute login process (get driver from tab.browser)
-        driver = getattr(tab, 'browser', None)
-        login_result = await nodriver_ibon_login(tab, config_dict, driver)
-
-        if debug.enabled:
-            if login_result['success']:
-                debug.log("[IBON LOGIN] Re-authentication successful")
-            else:
-                debug.log(f"[IBON LOGIN] Re-authentication failed: {login_result.get('error', 'Unknown error')}")
-
-        # Navigate to ticket.ibon.com.tw homepage so the server can process the
-        # cookie and establish a session. Do NOT navigate to target_url (/login)
-        # directly -- that SSO endpoint redirects back to huiwan when there is
-        # no existing session, causing an infinite redirect loop.
-        ibon_base = "https://ticket.ibon.com.tw/"
-        debug.log(f"[IBON LOGIN] Navigating to ibon base URL to activate cookie session")
-        try:
-            await tab.get(ibon_base)
-            await asyncio.sleep(random.uniform(1.5, 2.0))
-            await dismiss_pending_ibon_dialog(tab, config_dict)
-        except Exception as e:
-            debug.log(f"[IBON LOGIN] Navigation to ibon base failed: {e}")
-
+        await _ibon_handle_login_page(tab, config_dict)
         return False  # Don't quit bot, continue monitoring
+    _state["login_left_to_user"] = False
 
     home_url_list = ['https://ticket.ibon.com.tw/'
     ,'https://ticket.ibon.com.tw/index/entertainment'
@@ -4039,7 +4135,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
     # https://tour.ibon.com.tw/event/{eventId}
     # https://tour.ibon.com.tw/event/{eventId}/options
     # https://tour.ibon.com.tw/event/{eventId}/checkout
-    if 'tour.ibon.com.tw' in url.lower() and '/event/' in url.lower():
+    if util.is_site_url(url, 'tour.ibon.com.tw') and '/event/' in url.lower():
         url_parts = url.split('/')
 
         # Event detail page: /event/{eventId}
@@ -4069,8 +4165,8 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
                     is_date_assign_by_bot = await nodriver_ibon_date_auto_select(tab, config_dict)
 
                     # If date selection failed, reload page
-                    if not is_date_assign_by_bot:
-                        debug = util.create_debug_logger(config_dict)
+                    debug = util.create_debug_logger(config_dict)
+                    if not is_date_assign_by_bot and is_page_reload_enabled(config_dict, debug, "IBON DATE"):
                         debug.log("[IBON DATE] Date selection failed, reloading page...")
 
                         auto_reload_interval = util.get_reload_interval(config_dict)
@@ -4082,7 +4178,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
                         except:
                             pass
 
-    if 'ibon.com.tw/error.html?' in url.lower():
+    if util.is_site_url(url, 'ibon.com.tw') and 'ibon.com.tw/error.html?' in url.lower():
         try:
             await tab.back()
         except Exception as exc:
@@ -4108,7 +4204,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
     if not is_match_target_feature:
         # Cardholder-priority validation page: ticket.ibon.com.tw/Vaildate/{eventId}/{sessionId}/{activityId}
         # (Note: "Vaildate" is ibon's own typo in the URL)
-        if 'ticket.ibon.com.tw' in url_lower and '/vaildate/' in url_lower:
+        if util.is_site_url(url, 'ticket.ibon.com.tw') and '/vaildate/' in url_lower:
             is_enter_verify_mode = True
             await nodriver_ibon_card_vaildate(tab, config_dict)
             is_match_target_feature = True
@@ -4256,8 +4352,8 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
                     # empty keyword, match all.
                     is_need_refresh, is_price_assign_by_bot = await nodriver_ibon_area_auto_select(tab, config_dict, area_keyword)
 
-                if is_need_refresh:
-                    debug = util.create_debug_logger(config_dict)
+                debug = util.create_debug_logger(config_dict)
+                if is_need_refresh and is_page_reload_enabled(config_dict, debug, "IBON ORDERS"):
                     debug.log("[IBON ORDERS] No available areas found, page reload required")
 
                     auto_reload_interval = util.get_reload_interval(config_dict)
@@ -4350,13 +4446,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
                     # Step 3: Handle captcha (after ticket number is selected)
                     is_captcha_sent = False
                     try:
-                        ocr = None
-                        if config_dict["ocr_captcha"]["enable"]:
-                            import ddddocr
-                            ocr = create_universal_ocr(config_dict)
-                            if ocr is None:
-                                ocr = ddddocr.DdddOcr(show_ad=False, beta=config_dict["ocr_captcha"]["beta"])
-                                ocr.set_ranges(0)
+                        ocr = _get_captcha_ocr(config_dict)
                         is_captcha_sent = await nodriver_ibon_captcha(tab, config_dict, ocr)
                     except Exception as exc:
                         debug.log(f"[IBON] Captcha error: {exc}")
@@ -4441,13 +4531,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
                     # Step 2: Handle captcha (only executed when tickets are available)
                     is_captcha_sent = False
                     try:
-                        ocr = None
-                        if config_dict["ocr_captcha"]["enable"]:
-                            import ddddocr
-                            ocr = create_universal_ocr(config_dict)
-                            if ocr is None:
-                                ocr = ddddocr.DdddOcr(show_ad=False, beta=config_dict["ocr_captcha"]["beta"])
-                                ocr.set_ranges(0)
+                        ocr = _get_captcha_ocr(config_dict)
                         is_captcha_sent = await nodriver_ibon_captcha(tab, config_dict, ocr)
                     except Exception as exc:
                         debug.log(f"[IBON] Captcha error: {exc}")
@@ -4507,10 +4591,18 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
                         except Exception as exc:
                             debug.log(f"[IBON] Submit button error: {exc}")
 
+    # Purchase page since 2026-12: https://ticket.ibon.com.tw/NewEvent/{productId}/{performanceId}/{activityId}
+    if util.is_site_url(url, 'ticket.ibon.com.tw') and '/newevent/' in url_lower:
+        is_match_target_feature = True
+        if config_dict["area_auto_select"]["enable"]:
+            await nodriver_ibon_new_event(tab, config_dict)
+    else:
+        _state["new_event_blank_since"] = None
+
     # New ibon Event page format (Angular SPA): https://ticket.ibon.com.tw/Event/{eventId}/{sessionId}[/{activityId}]
     if not is_match_target_feature:
         is_new_event_page = False
-        if 'ticket.ibon.com.tw' in url.lower() and '/event/' in url.lower():
+        if util.is_site_url(url, 'ticket.ibon.com.tw') and '/event/' in url.lower():
             url_parts = url.split('/')
             # URL format: https://ticket.ibon.com.tw/Event/B09QY340/B09VO5KQ
             # Split result: ['https:', '', 'ticket.ibon.com.tw', 'Event', 'B09QY340', 'B09VO5KQ']
@@ -4566,7 +4658,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
                 debug.log(f"[NEW EVENT] Area selection result - is_price_assign_by_bot: {is_price_assign_by_bot}, is_need_refresh: {is_need_refresh}")
 
                 # Auto-reload if no available ticket areas found
-                if is_need_refresh:
+                if is_need_refresh and is_page_reload_enabled(config_dict, debug, "NEW EVENT"):
                     debug.log("[NEW EVENT] No available ticket areas found, page reload required")
 
                     # Use auto_reload_page_interval setting
@@ -4585,7 +4677,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
     # New ibon EventBuy page format: https://ticket.ibon.com.tw/EventBuy/{eventId}/{sessionId}/{areaId}[/{activityId}]
     if not is_match_target_feature:
         is_new_eventbuy_page = False
-        if 'ticket.ibon.com.tw' in url.lower() and '/eventbuy/' in url.lower():
+        if util.is_site_url(url, 'ticket.ibon.com.tw') and '/eventbuy/' in url.lower():
             url_parts = url.split('/')
             # URL format: https://ticket.ibon.com.tw/EventBuy/B09QY340/B09VO5KQ/B09VO6K0
             # Split result: ['https:', '', 'ticket.ibon.com.tw', 'EventBuy', 'eventId', 'sessionId', 'areaId']
@@ -4643,16 +4735,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
                 if not Captcha_Browser is None:
                     Captcha_Browser.set_domain(domain_name, captcha_url=captcha_url)
 
-                ocr = None
-                if config_dict["ocr_captcha"]["enable"]:
-                    try:
-                        import ddddocr
-                        ocr = create_universal_ocr(config_dict)
-                        if ocr is None:
-                            ocr = ddddocr.DdddOcr(show_ad=False, beta=config_dict["ocr_captcha"]["beta"])
-                            ocr.set_ranges(0)
-                    except Exception as exc:
-                        debug.log(f"[NEW EVENTBUY] OCR init error: {exc}")
+                ocr = _get_captcha_ocr(config_dict)
 
                 # Call ibon captcha handler (handles both OCR and manual mode)
                 is_captcha_sent = await nodriver_ibon_captcha(tab, config_dict, ocr)
@@ -4731,7 +4814,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
                     debug.log(f"Area selection result - is_price_assign_by_bot: {is_price_assign_by_bot}, is_need_refresh: {is_need_refresh}")
 
                     # Auto-reload if no available ticket areas found
-                    if is_need_refresh:
+                    if is_need_refresh and is_page_reload_enabled(config_dict, debug, "IBON AREA"):
                         debug.log("[IBON AREA] No available ticket areas found, page reload required")
 
                         # Use auto_reload_page_interval setting
@@ -4797,16 +4880,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
                         if not Captcha_Browser is None:
                             Captcha_Browser.set_domain(domain_name, captcha_url=captcha_url)
 
-                        ocr = None
-                        if config_dict["ocr_captcha"]["enable"]:
-                            try:
-                                import ddddocr
-                                ocr = create_universal_ocr(config_dict)
-                                if ocr is None:
-                                    ocr = ddddocr.DdddOcr(show_ad=False, beta=config_dict["ocr_captcha"]["beta"])
-                                    ocr.set_ranges(0)
-                            except Exception as exc:
-                                debug.log(f"[IBON] OCR init error: {exc}")
+                        ocr = _get_captcha_ocr(config_dict)
 
                         # Call ibon captcha handler (handles both OCR and manual mode)
                         is_captcha_sent = await nodriver_ibon_captcha(tab, config_dict, ocr)
@@ -4865,7 +4939,7 @@ async def nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser):
                         #print(exc)
                         pass
 
-                    if not is_name_based:
+                    if not is_name_based and config_dict["ocr_captcha"]["force_submit"]:
                         is_button_clicked = await nodriver_press_button(tab, 'a.btn.btn-pink.continue')
 
     # Check if reached checkout page (ticket purchase successful)

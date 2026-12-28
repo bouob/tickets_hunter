@@ -64,7 +64,7 @@
 ### Tour iBon — `nodriver_tour_ibon_checkout()`（`platforms/ibon.py`）
 
 - 先自動填寫姓名與電話（從 `config_dict["contact"]` 讀取）
-- 勾選同意條款後送出表單
+- 勾選同意條款後送出表單；「自動送出」關閉時停在「下一步」前，由使用者按下
 
 ### Cityline — `nodriver_cityline_check_shopping_basket()`（`platforms/cityline.py`）
 

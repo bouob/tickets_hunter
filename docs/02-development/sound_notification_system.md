@@ -267,6 +267,7 @@ def play_sound_while_ordering(config_dict):
 **特性**：
 - 使用 `play_mp3_async`，不會阻塞主執行緒
 - 支援 `.wav`、`.mp3` 格式
+- 不需要第三方套件：Windows 由系統的 winmm 播放，macOS 呼叫內建的 `afplay`，Linux 不播放。播放失敗時不出聲、不中斷流程
 - 檔案路徑相對於專案根目錄
 
 ---

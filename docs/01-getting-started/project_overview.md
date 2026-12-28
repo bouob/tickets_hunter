@@ -2,7 +2,7 @@
 
 **文件說明**：介紹 Tickets Hunter 專案的整體架構、核心程式模組與檔案組織結構
 **目標受眾**：開發者。一般使用者請改看 [guide/](../../guide/README.md)
-**最後更新**：2026-11-11
+**最後更新**：2026-12-22
 
 ---
 
@@ -92,7 +92,7 @@ debug.log("[TAG] message")
 ### 優先順序 1：ZenDriver（推薦）
 - **特色**：最強反偵測，進階規避能力
 - **適用**：所有票務網站（推薦預設選擇）
-- **要求**：Python 3.11（建議 3.11.9），async/await
+- **要求**：Python 3.14（建議 3.14.11），async/await
 - **維護狀態**：✅ 積極開發，接受新功能與 Bug 修復
 - **備注**：zendriver 是 nodriver 的活躍 fork，設定值 `webdriver_type: "nodriver"` 保持不變
 
@@ -191,17 +191,17 @@ tickets_hunter/
 ### Python 版本
 | 版本 | 狀態 | 說明 |
 |------|------|------|
-| Python 3.10 | ❌ 不支援 | Pillow 13、tornado 6.6 需要 3.11 以上 |
-| **Python 3.11** | ✅ 推薦 | 完整支援 |
-| **Python 3.12** | ⚠️ 可能支援 | 部分套件相容性待驗證 |
-| Python 3.13+ | ❌ 不支援 | ddddocr 不相容 |
+| Python 3.11 以下 | ❌ 不支援 | numpy 2.5 需要 3.12 以上 |
+| Python 3.12、3.13 | ⚠️ 未完整驗證 | 套件可安裝 |
+| **Python 3.14** | ✅ 推薦 | 完整支援（建議 3.14.11） |
+| Python 3.15+ | ❌ 不支援 | onnxruntime 1.32 尚無對應安裝套件 |
 
 ### 必要套件
 | 套件 | 說明 | 重要性 |
 |------|------|--------|
 | `zendriver` | 進階反偵測引擎（nodriver 的活躍 fork） | 🔥 核心 |
-| `ddddocr` | OCR 驗證碼辨識 | 選用 |
-| `onnxruntime` | 通用 OCR 模型推論 | 核心 |
+| `onnxruntime` | 驗證碼模型推論（由 `src/ocr_engine.py` 呼叫） | 核心 |
+| `Pillow`、`numpy` | 驗證碼圖片前處理 | 核心 |
 | `requests` | HTTP 請求處理 | 核心 |
 | `tornado` | 設定介面 Web Server | 核心 |
 

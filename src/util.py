@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Optional
 
 import requests
+import urllib.parse
 import uuid
 
 CONST_FROM_TOP_TO_BOTTOM = "from top to bottom"
@@ -21,6 +22,9 @@ CONST_RANDOM = "random"
 
 # Keyword delimiter constants (Issue #23)
 CONST_KEYWORD_DELIMITER = ';'  # New delimiter (semicolon)
+
+# Buffer size for the Windows short (8.3) path of a sound file.
+CONST_WINDOWS_MAX_PATH = 260
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
 
@@ -277,14 +281,39 @@ def write_string_to_file(filename, data):
 def play_mp3_async(sound_filename):
     threading.Thread(target=play_mp3, args=(sound_filename,)).start()
 
-def play_mp3(sound_filename):
-    from playsound import playsound
+def _play_sound_windows(sound_filename):
+    """Play a wav or mp3 through winmm MCI and wait until it ends."""
+    from ctypes import create_unicode_buffer, windll
+    send = windll.winmm.mciSendStringW
+    alias = "th_sound_" + uuid.uuid4().hex
+    error_code = send('open "%s" alias %s' % (sound_filename, alias), None, 0, 0)
+    if error_code != 0:
+        # MCI refuses long paths (about 128 characters and up); the 8.3 short
+        # form of the same path usually fits.
+        short_path = create_unicode_buffer(CONST_WINDOWS_MAX_PATH)
+        if windll.kernel32.GetShortPathNameW(sound_filename, short_path, CONST_WINDOWS_MAX_PATH):
+            error_code = send('open "%s" alias %s' % (short_path.value, alias), None, 0, 0)
+    if error_code != 0:
+        raise OSError("MCI open failed: %d" % error_code)
     try:
-        playsound(sound_filename)
+        error_code = send("play %s wait" % alias, None, 0, 0)
+        if error_code != 0:
+            raise OSError("MCI play failed: %d" % error_code)
+    finally:
+        send("close %s" % alias, None, 0, 0)
+
+def play_mp3(sound_filename):
+    """Play a wav or mp3 and wait for it to end; a failure stays silent."""
+    system = platform.system()
+    try:
+        if system == 'Windows':
+            _play_sound_windows(sound_filename)
+        elif system == 'Darwin':
+            # afplay ships with macOS and reads both wav and mp3.
+            subprocess.run(["afplay", sound_filename], check=True,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception as exc:
-        msg=str(exc)
-        #print("play sound exeption:", msg)
-        if platform.system() == 'Windows':
+        if system == 'Windows':
             import winsound
             try:
                 winsound.PlaySound(sound_filename, winsound.SND_FILENAME)
@@ -1322,6 +1351,18 @@ def get_reload_interval(config_dict, default=0):
     return max(interval, min(upper, round(random.uniform(interval, upper), 2)))
 
 
+def format_keyword_for_config(keyword_string):
+    """Convert plain keywords (a;b) to the stored settings.json format ("a","b").
+
+    Input that is already in the stored format is returned unchanged.
+    """
+    stored = parse_keyword_string_to_array(keyword_string)
+    if stored and all(isinstance(item, str) for item in stored):
+        return keyword_string
+    items = [item.strip() for item in keyword_string.replace('"', '').split(CONST_KEYWORD_DELIMITER)]
+    return ",".join(json.dumps(item, ensure_ascii=False) for item in items if item)
+
+
 def parse_keyword_string_to_array(keyword_string):
     """
     Parse keyword string to array using JSON format.
@@ -2095,6 +2136,43 @@ def kktix_get_registerStatus(event_code):
     #print("registerStatus:", registerStatus)
     return registerStatus
 
+def url_hostname(url):
+    """Lowercase hostname of a URL ("" if none); a bare "host/path" is accepted."""
+    # Browsers read a backslash as a slash, urlsplit does not.
+    text = str(url or "").strip().replace("\\", "/")
+    if not re.match(r"(?:[A-Za-z][A-Za-z0-9+.-]*:)?//", text):
+        text = "//" + text
+    try:
+        return urllib.parse.urlsplit(text).hostname or ""
+    except ValueError:
+        return ""
+
+
+def is_site_url(url, *domains):
+    """True when the URL's host is one of these domains or a subdomain of one.
+
+    Use this instead of `"kktix.com" in url`, which is also true for
+    kktix.com.example.net and for a domain that appears in the query string.
+    """
+    host = url_hostname(url)
+    return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
+def is_site_or_queue_url(url, *domains):
+    """True for a page of these sites, or the Queue-it waiting room in front of one.
+
+    The waiting room is on *.queue-it.net and names the ticket site only in its
+    query string; the platform modules need to see it to track the queue.
+    """
+    return is_site_url(url, *domains) or (
+        is_site_url(url, "queue-it.net") and any(domain in url.lower() for domain in domains))
+
+
+def is_ticketmaster_url(url):
+    """True for any country site: ticketmaster.sg, www.ticketmaster.com.au, ..."""
+    return re.search(r"(?:^|\.)ticketmaster\.(?:com|[a-z]{2}|com?\.[a-z]{2})$", url_hostname(url)) is not None
+
+
 def kktix_get_event_code(url):
     event_code = ""
     if '/registrations/new' in url:
@@ -2564,7 +2642,6 @@ async def verify_cf_with_templates(tab, templates: list = None, show_debug: bool
 
 # ============================================================
 # ibon live.map - skip area selection page (fast-path)
-# Ref: docs/internal/platform-research/ibon-livemap-optimization.md
 # ============================================================
 
 IBON_LIVEMAP_CDN_BASE = "https://qwareticket-asysimg.azureedge.net/QWARE_TICKET/images/Temp"

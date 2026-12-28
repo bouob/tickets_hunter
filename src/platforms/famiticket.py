@@ -12,6 +12,7 @@ import util
 from nodriver_common import (
     CONST_FROM_TOP_TO_BOTTOM,
     CONST_MAXBOT_ANSWER_ONLINE_FILE,
+    is_page_reload_enabled,
     play_sound_while_ordering,
     send_discord_notification,
     send_telegram_notification,
@@ -680,7 +681,7 @@ async def nodriver_fami_date_auto_select(tab, config_dict, last_activity_url):
                 ''')
                 return next_result
 
-            if auto_reload_coming_soon_page_enable:
+            if auto_reload_coming_soon_page_enable and is_page_reload_enabled(config_dict, debug, "FAMI DATE"):
                 debug.log("[FAMI DATE] Date list is empty, triggering auto-reload")
 
                 auto_reload_page_interval = util.get_reload_interval(config_dict)

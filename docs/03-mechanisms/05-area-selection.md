@@ -1,7 +1,7 @@
 # 機制 05：區域選擇 (Stage 5)
 
 **文件說明**：詳細說明搶票系統的區域選擇機制、座位區域比對與自動選擇策略
-**最後更新**：2026-12-05
+**最後更新**：2026-12-26
 
 ---
 
@@ -72,14 +72,12 @@
 **範例來源**：TixCraft (`src/platforms/tixcraft.py:nodriver_tixcraft_area_auto_select`)
 
 ```python
-# 先批次取得所有區域文字與票數資訊，後續配對使用 cache。
-area_list_cache = await el.query_selector_all('a')
-area_text_cache = await tab.evaluate("""
-    Array.from(document.querySelectorAll('.zone a')).map(a => ({
-        text: a.innerText.trim(),
-        fontText: a.querySelector('font')?.textContent?.trim() ?? ''
-    }))
-""")
+# 一次查詢取回容器與連結，文字直接讀回傳節點，兩者一定來自同一份文件。
+zone_nodes = await tab.query_selector_all('.zone, .zone a')
+el = next((node for node in zone_nodes if node.tag != 'a'), None)
+
+area_list_cache = [node for node in zone_nodes if node.tag == 'a']
+area_text_cache = [_read_tixcraft_area_text(link.node) for link in area_list_cache]
 
 is_need_refresh, matched_blocks = await nodriver_get_tixcraft_target_area(
     el,
@@ -92,6 +90,8 @@ is_need_refresh, matched_blocks = await nodriver_get_tixcraft_target_area(
 
 **設計原則**：
 - 對 DOM/CDP 的往返次數應與頁面掃描次數解耦，避免「掃一列、查一次 DOM、配一次」。
+- 元素與文字要來自同一次讀取。分兩次讀，頁面可能在中間換掉，兩份清單就對不上（Issue #471、#472）。
+- 查多個元素用 `tab.query_selector_all()`，不要用 `元素.query_selector_all()`。後者每找到一個元素就重新走訪整個容器，251 個區域要 4 秒以上，期間整個程式停住。
 - 候選資料應包含文字、可用狀態、票數提示與後續操作需要的索引或元素。
 - 配對、排除關鍵字、票數檢查應在 Python 端使用批次結果完成。
 - KKTIX 價格列表模式同樣適用：一次擷取所有票種列，再回傳要填票數的 input index。
@@ -564,7 +564,8 @@ if is_need_refresh and matched_blocks is None:
 | v1.1 | 2025-10 | 新增 AND 邏輯支援 + keyword_exclude |
 | v1.2 | 2025-11 | Feature 003: Early Return + Conditional Fallback |
 | v1.3 | 2025-12-18 | util 共用函式重構 |
-| **v1.4** | **2026-07-02** | **Cityline 抗重繪模式（Issue #366/#367）** |
+| v1.4 | 2026-07-02 | Cityline 抗重繪模式（Issue #366/#367） |
+| **v1.5** | **2026-12-26** | **TixCraft 區域連結與文字改為同一次讀取（Issue #471/#472）** |
 
 **v1.3 重大變更**：
 - ✅ 新增 `util.parse_keyword_string_to_array()` 統一關鍵字解析

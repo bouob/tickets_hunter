@@ -1,7 +1,7 @@
 # Zendriver API 使用指南
 
 **文件說明**：Zendriver（nodriver fork）的 API 參考，專注於本專案使用的功能和與 nodriver 的差異
-**最後更新**：2026-07-04
+**最後更新**：2026-12-27
 **zendriver 版本**：0.16.0
 **官方文件**：https://zendriver.dev/
 
@@ -145,6 +145,26 @@ await tab.mouse_move(x, y)                  # 移動
 # Cloudflare
 await tab.verify_cf()                        # Cloudflare 驗證
 ```
+
+### 頁面變動時的元素查詢（zendriver 0.18.1 起）
+
+zendriver 0.18.1 起會快取文件樹，收到任何 DOM 事件就清掉（上游 [PR #298](https://github.com/cdpdriver/zendriver/pull/298)）。查詢途中剛好有變動時，原版會漏抓：
+
+- `tab.query_selector()`：元素還在頁面上，卻回傳 `None`
+- `tab.query_selector_all()`：途中新增了符合的元素，整份清單變成 `[]`
+
+主程式在 `uc.start()` 前呼叫 `install_change_tolerant_tab()`（`nodriver_common.py`），之後建立的每個分頁都用修正過的版本，平台程式照常呼叫即可。自己寫的獨立腳本若直接用 `uc.start()`，要先呼叫它。
+
+```python
+install_change_tolerant_tab()                # 必須在 uc.start() 之前
+driver = await uc.start(conf)
+```
+
+- 元素不存在時立刻回傳 `None` 或 `[]`，不會重試。
+- 查詢途中元素本身被換掉才重查，最多 3 次；仍找不到就回傳 `None`。
+- `tab.select()`、`tab.select_all()`、`tab.wait_for(selector)` 內部呼叫同樣兩個方法，一併修正。
+- `元素.query_selector()` 與 `tab.find()` 每次都重抓文件樹，不受影響。
+- 升級 zendriver 時，若上游已修正，移除這層修正。
 
 ### 有差異的 API
 

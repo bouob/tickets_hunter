@@ -1,4 +1,4 @@
-"""Smoke-test ddddocr on the current architecture.
+"""Smoke-test the captcha OCR engine on the current architecture.
 
 Upstream max32002/tixcraft_bot#82: captcha OCR silently fails on ARM, so a
 successful pip install proves nothing. Renders an image and requires non-empty
@@ -8,15 +8,19 @@ frozen bundle is checked by build_local.py via --self-test.
 Exit code 0 means the OCR stack is usable on this architecture.
 """
 
+import os
 import platform
 import sys
+
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src")
 
 
 def main():
     print("platform.machine():", platform.machine())
     print("sys.platform:", sys.platform)
 
-    import ddddocr
+    sys.path.insert(0, SRC)
+    import ocr_engine
     from PIL import Image, ImageDraw, ImageFont
 
     image = Image.new("RGB", (120, 40), color="white")
@@ -27,12 +31,12 @@ def main():
     buffer = BytesIO()
     image.save(buffer, format="PNG")
 
-    ocr = ddddocr.DdddOcr(show_ad=False)
+    ocr = ocr_engine.CaptchaOcr()
     result = ocr.classification(buffer.getvalue())
 
-    print("ddddocr returned:", repr(result))
+    print("OCR returned:", repr(result))
     if not isinstance(result, str) or not result.strip():
-        raise SystemExit("ddddocr returned no text; OCR stack is broken")
+        raise SystemExit("OCR returned no text; OCR stack is broken")
 
     print("OCR smoke test passed on", platform.machine())
 

@@ -10,26 +10,32 @@ Dependency: util.py, settings.py, chrome_downloader.py (no platform imports)
 """
 import asyncio
 import json
+import math
 import os
+import sys
+import time
 import traceback
 import urllib.parse
 
+import zendriver.core.tab as zendriver_tab
 from zendriver import cdp
-from zendriver.core.config import Config
+from zendriver.core import element as zendriver_element
+from zendriver.core import util as zendriver_util
+from zendriver.core.config import Config, Screen
 
 import util
 import settings
 import chrome_downloader
 
 try:
-    import ddddocr
+    import ocr_engine
 except Exception:
     pass
 
 
 # ===== Constants =====
 
-CONST_APP_VERSION = "TicketsHunter (2026.12.05)"
+CONST_APP_VERSION = "TicketsHunter (2026.12.28)"
 
 CONST_MAXBOT_ANSWER_ONLINE_FILE = "MAXBOT_ONLINE_ANSWER.txt"
 CONST_MAXBOT_CONFIG_FILE = "settings.json"
@@ -47,6 +53,14 @@ CONST_OCR_CAPTCH_IMAGE_SOURCE_CANVAS = "canvas"
 
 CONST_WEBDRIVER_TYPE_NODRIVER = "nodriver"
 CONST_CHROME_FAMILY = ["chrome","edge","brave"]
+CONST_BROWSER_CONNECT_MAX_TRIES = 60
+CONST_RELOAD_WAIT_POLL_SEC = 0.2
+# Tries per CSS query when the match itself was added or replaced mid-query.
+CONST_QUERY_MAX_TRIES = 3
+# Headless Chrome reports an 800x600 screen by default, a known headless tell.
+# The 48px bottom inset is the Windows task bar. zendriver applies it in headless
+# mode only (Screen, 0.20.1); Chrome before 142 ignores it and stays at 800x600.
+CONST_HEADLESS_SCREEN = Screen(1920, 1080, work_area_insets=(0, 0, 48, 0))
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
 
 # ===== Cloudflare bypass settings =====
@@ -86,7 +100,7 @@ def create_universal_ocr(config_dict):
     """Create OCR instance using the universal captcha model based on settings.
 
     Reads use_universal and path from config_dict["ocr_captcha"].
-    Returns ddddocr instance with universal model, or None if disabled or files not found.
+    Returns a CaptchaOcr with the universal model, or None if disabled or files not found.
     """
     use_universal = config_dict.get("ocr_captcha", {}).get("use_universal", True)
     if not use_universal:
@@ -107,8 +121,7 @@ def create_universal_ocr(config_dict):
         return None
 
     try:
-        return ddddocr.DdddOcr(
-            det=False, ocr=False, show_ad=False,
+        return ocr_engine.CaptchaOcr(
             import_onnx_path=onnx_path,
             charsets_path=charsets_path
         )
@@ -118,41 +131,32 @@ def create_universal_ocr(config_dict):
         return None
 
 
+def warm_up_ocr(ocr):
+    """Read one blank PNG so the first real captcha is not the slow one.
+
+    Pillow loads its image plugins on the first open (about 35 ms), and the
+    first run of a model is slower than the next ones.
+    """
+    from io import BytesIO
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (120, 100), "white").save(buffer, format="PNG")
+    ocr.classification(buffer.getvalue())
+
+
 CONST_TIXCRAFT_TM_MODEL_PATH = "assets/model/tixcraft_tm"
 CONST_DEFAULT_UNIVERSAL_PATH = "assets/model/universal"
-# UTK RWD ticketing sites (中職 teams + basketball teams on the same system),
-# keyed by host. Defined here rather than in platforms/kham.py, which imports it,
-# because the OCR pick below needs the hosts and nodriver_common must not import
-# platforms. Their 4-char uppercase captcha reads 1/16 with the universal model
-# and 16/16 with the ddddocr builtin model (issue #446). cookie_prefix picks the
-# cookies taken from accounts.cpbl_cookie for that host, so one pasted string
-# never hands one team's session cookies to another team's site.
-CONST_UTK_RWD_TENANTS = {
-    "tix.ctbcsports.com": {"cookie_prefix": "CTBC_"},       # 中信兄弟 (+ /DEA 中信特攻)
-    "tix.wdragons.com": {"cookie_prefix": "WDRAGONS|"},     # 味全龍
-    "guardians.fami.life": {"cookie_prefix": "FBGUARDIANS|"},  # 富邦悍將
-    "tix.fubonbraves.com": {"cookie_prefix": "FUBONBRAVES|"},  # 臺北富邦勇士 (PLG)
-}
-
-
-def _url_hostname(url):
-    """Lowercase hostname of a URL ("" if none); a bare "host/path" is accepted."""
-    text = (url or "").strip()
-    try:
-        return urllib.parse.urlsplit(text if "//" in text else "//" + text).hostname or ""
-    except ValueError:
-        return ""
 
 
 def create_ocr_for_platform(config_dict):
     """Create the best OCR instance for the current platform.
 
     Priority:
-    1. use_universal=False -> None (ddddocr fallback in caller)
+    1. use_universal=False -> None (builtin model fallback in caller)
     2. User custom path (not the default) -> use user's path
     3. tixcraft / ticketmaster / indievox homepage -> try tixcraft_tm model
-    4. UTK RWD homepage (CPBL / basketball teams) -> ddddocr builtin model
-    5. Fallback -> universal model
+    4. Everything else -> universal model
     """
     ocr_cfg = config_dict.get("ocr_captcha", {})
     if not ocr_cfg.get("use_universal", True):
@@ -166,8 +170,7 @@ def create_ocr_for_platform(config_dict):
 
     # Auto-select based on homepage
     homepage = config_dict.get("homepage", "")
-    tixcraft_domains = ["tixcraft.com", "indievox.com", "ticketmaster."]
-    if any(domain in homepage for domain in tixcraft_domains):
+    if util.is_site_url(homepage, "tixcraft.com", "indievox.com") or util.is_ticketmaster_url(homepage):
         override = dict(config_dict)
         override["ocr_captcha"] = dict(ocr_cfg)
         override["ocr_captcha"]["path"] = CONST_TIXCRAFT_TM_MODEL_PATH
@@ -176,16 +179,6 @@ def create_ocr_for_platform(config_dict):
             debug = util.create_debug_logger(config_dict)
             debug.log(f"[OCR] Auto-selected tixcraft_tm model for {homepage}")
             return ocr
-
-    if _url_hostname(homepage) in CONST_UTK_RWD_TENANTS:
-        try:
-            ocr = ddddocr.DdddOcr(show_ad=False)
-            debug = util.create_debug_logger(config_dict)
-            debug.log(f"[OCR] Auto-selected ddddocr builtin model for {homepage}")
-            return ocr
-        except Exception as exc:
-            debug = util.create_debug_logger(config_dict)
-            debug.log(f"[OCR] Failed to load ddddocr builtin model: {exc}")
 
     return create_universal_ocr(config_dict)
 
@@ -229,6 +222,8 @@ def get_config_dict(args):
             for arg, path in arg_to_path.items():
                 value = getattr(args, arg)
                 if value and len(str(value)) > 0:
+                    if arg in ("date_keyword", "area_keyword"):
+                        value = util.format_keyword_for_config(value)
                     d = config_dict
                     for key in path[:-1]:
                         d = d[key]
@@ -261,6 +256,33 @@ def get_card_prefix(config_dict, required_length):
     if not (prefix.isascii() and prefix.isdigit()) or len(prefix) < required_length:
         return ""
     return prefix[:required_length] if required_length else prefix
+
+
+# ===== Keyword Matching =====
+
+def find_row_by_keyword(keyword_string, row_texts, debug, tag):
+    """Return the index of the first row matching the highest-priority keyword.
+
+    keyword_string is the stored form ('"a b","c"'): entries are tried in order
+    and the words of one entry must all appear in the row, in any position.
+    A nested list, which only a hand-edited settings.json can hold, is an AND
+    of its items. Returns None when nothing matches or the string is not valid.
+    """
+    keywords = util.parse_keyword_string_to_array(keyword_string)
+    debug.log(f"{tag} Start checking keywords in order: {keywords}")
+    debug.log(f"{tag} Checking against {len(row_texts)} available rows...")
+
+    for order, keyword in enumerate(keywords, start=1):
+        parts = keyword if isinstance(keyword, list) else [keyword]
+        words = [word for part in parts for word in str(part).split()]
+        for index, row_text in enumerate(row_texts):
+            if all(word in row_text for word in words):
+                debug.log(f"{tag} Keyword #{order} matched: '{keyword}'")
+                debug.log(f"{tag} Selected row: {' '.join(row_text.split())[:80]}")
+                return index
+
+    debug.log(f"{tag} All keywords failed to match")
+    return None
 
 
 # ===== File Utilities =====
@@ -571,6 +593,10 @@ CONST_URL_SILENT_ERROR_STRINGS = [
     "no close frame received or sent",
     "no close frame sent",
     "no close frame received",
+    # zendriver 0.17+ shares one websocket between tabs, so a closed tab raises
+    # these instead of a websocket close.
+    "target session was detached",
+    "No target with given id found",
 ]
 
 # A silent close is normal once or twice per navigation, but a sustained run of
@@ -1256,6 +1282,46 @@ async def asyncio_sleep_with_pause_check(seconds, config_dict=None):
     await asyncio.sleep(seconds)
     return False  # not paused
 
+_reload_disabled_logged_tags = set()
+
+
+def is_page_reload_enabled(config_dict, debug, log_tag):
+    """True when auto_reload_page_interval allows a polling reload.
+
+    The settings page defines 0 as "disable auto reload" (issue #396). Guard
+    every reload that only retries because nothing could be selected; without
+    it a value <= 0 skips just the wait and reloads once per main-loop pass.
+    Recovery reloads (error page, refused order) do not use this check.
+    A non-numeric value (hand-edited settings) counts as disabled.
+    The skip is logged once per call site until that site reloads again.
+    """
+    interval = config_dict.get("advanced", {}).get("auto_reload_page_interval", 0)
+    if isinstance(interval, (int, float)) and interval > 0:
+        _reload_disabled_logged_tags.discard(log_tag)
+        return True
+    if debug.enabled and log_tag not in _reload_disabled_logged_tags:
+        debug.log(f"[{log_tag}] auto_reload_page_interval={interval!r}, page reload disabled, staying on this page")
+        _reload_disabled_logged_tags.add(log_tag)
+    return False
+
+
+async def wait_before_reload(tab, seconds, config_dict=None):
+    """Wait out the reload interval; return False when the reload must be skipped.
+
+    A plain sleep reloads whatever page is open when it ends, including the one
+    the user reached by hand meanwhile (#376), and ignores a pause.
+    """
+    start_url = tab.target.url
+    deadline = time.monotonic() + seconds
+    for _ in range(math.ceil(seconds / CONST_RELOAD_WAIT_POLL_SEC)):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        await asyncio.sleep(min(CONST_RELOAD_WAIT_POLL_SEC, remaining))
+        if tab.target.url != start_url or await check_and_handle_pause(config_dict):
+            return False
+    return True
+
 async def evaluate_with_pause_check(tab, javascript_code, config_dict=None):
     """execute JavaScript with pause state check"""
     if await check_and_handle_pause(config_dict):
@@ -1396,7 +1462,12 @@ def get_extension_config(config_dict, args=None):
         raise FileNotFoundError("Could not find or download Chrome browser")
 
     # Normal mode: auto-detect (host=None, port=None) to let NoDriver start the browser
-    conf = Config(browser_args=browser_args, sandbox=sandbox, headless=config_dict["advanced"]["headless"], browser_executable_path=chrome_path)
+    conf = Config(browser_args=browser_args, sandbox=sandbox, headless=config_dict["advanced"]["headless"], browser_executable_path=chrome_path,
+                  screen=CONST_HEADLESS_SCREEN)
+    if sys.platform != "win32":
+        # zendriver gives up after 10 x 0.25s, too soon for a slow Chrome start
+        # (#417). Windows needs ~2s to refuse each try, so its 10 are enough.
+        conf.browser_connection_max_tries = CONST_BROWSER_CONNECT_MAX_TRIES
     return conf
 
 def nodriver_overwrite_prefs(conf):
@@ -1469,13 +1540,95 @@ _NATIVE_CLIENT_HINTS_JS = """(async () => {
 })()"""
 
 
+class _MatchNotInTree(Exception):
+    """Chrome matched a node that is newer than the document tree of the query."""
+
+    def __init__(self, found, doc):
+        super().__init__()
+        self.found = found
+        self.doc = doc
+
+
+class _ChangeTolerantTab(zendriver_tab.Tab):
+    """Tab whose CSS queries find elements while the page is changing.
+
+    zendriver 0.18.1 (cdpdriver/zendriver#298) caches the document tree and drops
+    it on every DOM event. When an event lands while DOM.querySelector is in
+    flight, query_selector() has a match but no tree to look it up in, and returns
+    None. When a match is newer than the tree, the tree is fetched again, but
+    DOM.getDocument renumbers every node, so the old ids match nothing:
+    query_selector() returns None and query_selector_all() returns []. Seen on
+    0.20.1; main was the same on 2026-12-27.
+
+    Here ids are looked up in the tree the query ran against, and only a match
+    missing from it repeats the query. An absent element is never retried.
+    select(), select_all() and wait_for() call these two methods. Queries with a
+    `_node` (Element.query_selector) do not use the cache and stay as they are.
+    """
+
+    def _index_of(self, doc):
+        if self._dom_index is not None and self._dom_doc is doc:
+            return self._dom_index
+        return zendriver_util.build_node_index(doc)
+
+    async def _resolve_node(self, node_id, doc, _node):
+        if _node:
+            return await super()._resolve_node(node_id, doc, _node)
+        node = self._index_of(doc).get(node_id)
+        if node is None:
+            raise _MatchNotInTree([], doc)
+        return node, doc
+
+    async def _resolve_nodes(self, node_ids, doc, _node, content_doc_nodes):
+        if _node:
+            return await super()._resolve_nodes(node_ids, doc, _node, content_doc_nodes)
+        index = self._index_of(doc)
+        found = [index[node_id] for node_id in node_ids if node_id in index]
+        if len(found) < len(node_ids):
+            raise _MatchNotInTree(found, doc)
+        return found, doc
+
+    async def query_selector(self, selector, _node=None):
+        if _node:
+            return await super().query_selector(selector, _node)
+        for _ in range(CONST_QUERY_MAX_TRIES):
+            try:
+                return await super().query_selector(selector)
+            except _MatchNotInTree:
+                self._invalidate_dom_document()
+        return None
+
+    async def query_selector_all(self, selector, _node=None, _include_frames=False):
+        if _node:
+            return await super().query_selector_all(selector, _node, _include_frames)
+        newest = None
+        for _ in range(CONST_QUERY_MAX_TRIES):
+            try:
+                return await super().query_selector_all(selector, None, _include_frames)
+            except _MatchNotInTree as exc:
+                newest = exc
+                self._invalidate_dom_document()
+        # Still growing: return the known matches, as zendriver 0.16.0 did.
+        return [zendriver_element.create(node, self, newest.doc) for node in newest.found]
+
+
+def install_change_tolerant_tab():
+    """Make zendriver create _ChangeTolerantTab for every tab. Call before uc.start().
+
+    Browser._create_tab, the only place that creates tabs (0.20.1), reads this
+    module attribute, so popups, new tabs and out-of-process iframes are covered.
+    Assigning methods on Tab itself is refused by its metaclass. Remove once
+    test_upstream_still_needs_the_workaround fails after a zendriver upgrade.
+    """
+    zendriver_tab.Tab = _ChangeTolerantTab
+
+
 async def nodriver_fix_headless_client_hints(driver, tab, config_dict):
-    """Headless only. zendriver (0.16.0 pinned; unchanged in 0.17.1/main) strips
-    'Headless' from the UA via Network.setUserAgentOverride without
-    userAgentMetadata, which empties Client Hints (userAgentData.brands=[], no
-    sec-ch-ua headers). Upstream fix pending: cdpdriver/zendriver PR #293.
-    Re-apply the override on this tab with the browser's native metadata.
-    Re-verify after upgrading zendriver."""
+    """Headless only. Give this tab, its workers and later tabs the browser's
+    native Client Hints. zendriver 0.18+ (PR #293, #297) keeps them on pages, but
+    its override carries no brands, so workers report an empty list while the page
+    does not (seen on 0.20.1, same code on main 2026-12-22). Can go once workers
+    match without it. Re-verify after upgrading zendriver."""
     debug = util.create_debug_logger(config_dict)
     # Leave driver.config.headless alone: zendriver reads it per Connection and
     # patches each tab's UA on its first send (_prepare_headless, guarded by the
@@ -1510,6 +1663,9 @@ async def nodriver_fix_headless_client_hints(driver, tab, config_dict):
                 brands=_brands(h["brands"]), full_version_list=_brands(h["fullVersionList"]),
                 bitness=h.get("bitness"), wow64=h.get("wow64"), form_factors=h.get("formFactors"))
             user_agent = info["ua"].replace("HeadlessChrome", "Chrome")
+            # zendriver 0.18+ also overrides workers and later tabs, from this private
+            # attribute, without brands: workers then report an empty list (0.20.1).
+            driver._headless_user_agent = (user_agent, metadata)
             await _send(cdp.network.set_user_agent_override(user_agent=user_agent, user_agent_metadata=metadata))
             debug.log("[HEADLESS] Client Hints restored with native metadata")
             return True

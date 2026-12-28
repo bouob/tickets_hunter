@@ -23,7 +23,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.11.9'
+          python-version: '3.14.11'
 
       - name: Get version from tag
         id: get_version
@@ -41,7 +41,7 @@ jobs:
 
       - name: Verify dependencies
         run: |
-          python -c "import ddddocr; import zendriver; import tornado; print('All core packages installed!')"
+          python -c "import onnxruntime; import zendriver; import tornado; print('All core packages installed!')"
           python -m PyInstaller --version
 
       - name: Build executables with PyInstaller
@@ -72,7 +72,7 @@ jobs:
           xcopy /E /I /Y src\assets dist\tickets_hunter\assets
           xcopy /E /I /Y src\www dist\tickets_hunter\www
           REM settings.json excluded - program generates it automatically
-          REM ddddocr data files are automatically collected by PyInstaller via collect_data_files()
+          REM Builtin OCR models (src\ocr_models) are bundled by the spec files' datas entry
 
           echo Copying documentation...
           copy build_scripts\README_Release.txt dist\tickets_hunter\
@@ -229,7 +229,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.11.9'
+          python-version: '3.14.11'
 
       - name: Get version from tag
         id: get_version
@@ -247,7 +247,7 @@ jobs:
       - name: Verify dependencies
         run: |
           python -c "import platform; print('Interpreter arch:', platform.machine())"
-          python -c "import ddddocr; import zendriver; import tornado; print('All core packages installed!')"
+          python -c "import onnxruntime; import zendriver; import tornado; print('All core packages installed!')"
           python -m PyInstaller --version
 
       - name: Smoke-test captcha OCR on this architecture

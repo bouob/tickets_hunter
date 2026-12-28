@@ -162,7 +162,7 @@ async def nodriver_kham_seat_main(tab, config_dict, ocr, domain_name):
 ### 流程
 
 1. **擷取圖片**：從 `#imgCAPTCHA` 取得驗證碼圖片
-2. **OCR 辨識**：使用 ddddocr 辨識
+2. **OCR 辨識**：使用專案內建的 OCR 模組辨識
 3. **填入答案**：自動填入驗證碼輸入框
 4. **錯誤偵測**：偵測錯誤訊息
 5. **自動重試**：錯誤時刷新驗證碼重試
@@ -446,7 +446,7 @@ log：成功為 `[KHAM AREA] Area counts refreshed via 更新票數`，退回整
 **A**: 可能是 OCR 辨識率問題。
 
 **解決方案**：
-1. 確認 ddddocr 已正確安裝
+1. 確認相依套件已安裝完整（`pip install -r requirement.txt`）
 2. 檢查驗證碼圖片是否正常載入
 3. 啟用 `verbose` 檢視 OCR 結果
 

@@ -1,7 +1,7 @@
 # 平台實作參考：TicketPlus
 
 **文件說明**：TicketPlus 平台的完整實作參考，涵蓋排隊偵測、展開面板設計、實名驗證、多版面自動識別等技術實作指南。
-**最後更新**：2026-10-16
+**最後更新**：2026-12-28
 
 ---
 
@@ -73,6 +73,8 @@
 |------|---------|------|
 | Main | `nodriver_ticketplus_main()` | 主控制流程（URL 路由）|
 | Stage 2 | `nodriver_ticketplus_account_sign_in()` | 帳號登入 |
+| Stage 2 | `_ticketplus_read_captcha()` | 從 SVG 讀出登入驗證碼 |
+| Stage 2 | `_ticketplus_sign_in_with_captcha()` | 填驗證碼、送出，驗證碼錯誤時重試 |
 | Stage 2 | `nodriver_ticketplus_account_auto_fill()` | 自動填入帳密 |
 | Stage 3 | `nodriver_ticketplus_detect_layout_style()` | 版面型別偵測 |
 | Stage 4 | `nodriver_ticketplus_date_auto_select()` | 日期自動選擇 |
@@ -351,6 +353,16 @@ placeholder，回報後即可擴充關鍵字。
 另外兩道保護：欄位已有值就不覆寫（平台可能預填）；欄位文字未標明所需碼數時，
 若設定值長度超過欄位 `maxlength` 則不填。欄位文字若明確要求前六碼或前八碼，
 則優先依文字截取設定值，再套用 `maxlength` 保護。
+
+---
+
+## 登入驗證碼（2026-12 起）
+
+登入視窗的 `div.captcha` 裡是一張 SVG，只有一條 `<path>`，畫了 4 個小寫字母。同一個字母每次的形狀都相同，只有左右位置會變，所以看路徑指令的順序（`M`、`Q`、`L`、`H`、`V`、`z`）就知道是哪個字母，不需要圖片辨識。
+
+- 對照表是 `CONST_TICKETPLUS_CAPTCHA_OUTLINES`，26 個字母各一筆。沒有一筆是另一筆的開頭，所以能從左到右依序切開。
+- 網站換字型時會讀不出來，程式會停下並在紀錄寫 `unknown letter shape`，此時要重建對照表。
+- 送出後的判斷：登入視窗出現錯誤訊息且密碼還在，代表驗證碼錯誤，換新圖重試；密碼被清空，代表帳號或密碼錯誤，停止自動登入。
 
 ---
 

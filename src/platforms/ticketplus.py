@@ -16,10 +16,12 @@ from nodriver_common import (
     check_and_handle_pause,
     evaluate_with_pause_check,
     get_card_prefix,
+    is_page_reload_enabled,
     play_sound_while_ordering,
     send_discord_notification,
     send_telegram_notification,
     sleep_with_pause_check,
+    wait_before_reload,
     CONST_NATIVE_INPUT_SETTER_JS,
 )
 
@@ -44,6 +46,7 @@ __all__ = [
     "nodriver_ticketplus_order_exclusive_code",
     "nodriver_ticketplus_main",
     "is_ticketplus_event_page",
+    "is_ticketplus_account_configured",
 ]
 
 _state = {}
@@ -64,6 +67,80 @@ CONST_TICKETPLUS_QUEUE_URL_POLL_INTERVAL = 0.5
 # the main loop never runs, which also leaves the stop flag unreadable -- only
 # the pause flag is checked in here. Ten minutes is well past any real queue.
 CONST_TICKETPLUS_QUEUE_MONITOR_MAX = 600.0
+
+# The login dialog renders after the account icon is clicked. Reading it too early
+# types the credentials without the country code, and then nothing submits them.
+CONST_TICKETPLUS_SIGNIN_FORM_WAIT_MAX = 3.0
+CONST_TICKETPLUS_SIGNIN_FORM_POLL_INTERVAL = 0.2
+CONST_TICKETPLUS_SIGNIN_FORM_JS = '''
+    (() => {
+        const country = document.querySelector('input[placeholder="\u5340\u78bc"]');
+        return {
+            country_code: country ? country.value : '',
+            has_fields: !!document.querySelector('input[placeholder="\u624b\u6a5f\u865f\u78bc *"]')
+                && !!document.querySelector('input[type="password"]')
+        };
+    })()
+'''
+
+# Login captcha (2026-12): four lowercase letters drawn as one SVG path. A letter
+# is always drawn with the same outline, only its position moves, so the order of
+# its path commands names it. No outline starts with another one, which is what
+# lets the path be read from left to right without knowing where a letter ends.
+CONST_TICKETPLUS_CAPTCHA_OUTLINES = {
+    "MQQQQQQQzMQHQQQQQHQQQQQQQQzMLQQQQQQLQQQQLQQQQQHQQzMQQQQQQQQz": "a",
+    "MQQQQQQQQzMQQQQQQQQQQQQQzMQQQQQQQQQQQQQQQQQQLQzMQQQQQQQHQz": "b",
+    "MLQQQQQQQQQQQQQLQQQQQQLQQQzMQQQQQQQQQQQQQQQQLQQQQQQQQQLHQQQz": "c",
+    "MQQQQQQQQzMQQQQQQQQQQQQQzMQQQQQQQQQQQQQLQQQQzMQQQQQQQQz": "d",
+    "MQQQQQQzMQQQQQQHQQQQQHQQQQQzMQQQQQQQLQQQQHQQQQQQLQzMQQQQQzMQLLQQQz": "e",
+    "MQVQQVLQQQQQQQQQQQQQLQQzMQQLQQQQQLQQLQVHQQLQQQQVQQQQQQQQz": "f",
+    "MQQQQQQQQQzMQQQQQQQLQQQQQQQLQQQQQQQQzMQQQQQLQLQQQHQQQQLQQQQQHQLQQLQHQzMQQQQQQQQz": "g",
+    "MQQQQQQQQQQQQQQQzMQQQQQQQLQQQQQQQQQLQQQQQLQQz": "h",
+    "MQLQQQQzMQQQQzMQQQQQQVQQQQzMLLQQQQQQQz": "i",
+    "MQQQQQQQQLQQQQQQzMQQLzMQQQQQQQLQQLQQQQQLQLLQQzMLQQQQQQQz": "j",
+    "MQQQQQQQQQLQQQQzMQQQQLQQQQQQQQQQQQQQQQz": "k",
+    "MQQQQQQQQzMQQQQQQQQQQQQz": "l",
+    "MQQQQQVQHQQQQQQQQQQQQQLQQQQQQQQQQQQQzMQQQQQQQLQQQQQQQQQQQQQLQQQQQVQQLQQHQQQHQQQQHQQzMLVz": "m",
+    "MQQQQQQQQQQQQQQQQQQQQzMQLQQQQQQQQQQQQQQQQQQQQQQQQz": "n",
+    "MQQQQQQQzMHQQQQQQQQQQQzMQQQQQQQQQLQQHQQQQQQLQQzMQQQQQQQQz": "o",
+    "MQQQQQQQQzMQQQQQQQLQQQHQHQQQQQzMQQQQLLLQHQQLQQQLQQQQQzMQQQQHQHQLQQz": "p",
+    "MQQQQQQQQQQQzMQQQQQQQQQQQQQzMQQQQQQQQQQQQQQLQQQzMQQQQQQQQQQz": "q",
+    "MQQQQQQQQLQQQQzMQQQQQQLQQQQQQLQQQQLzMLVz": "r",
+    "MHQQQQQQLQQQQQLQQQQQQQQQzMQQQQQQQQQLLLHQQQQQQQQQQLQQLLQQQLQQz": "s",
+    "MQQQQLQQQLQQQVQzMQLQQQQQQQQQLLQQQQQQQLQLQQQz": "t",
+    "MQQQQQQQQLQQQQQLQQQzMQQQQQQQLQQQLHLQQLQQQQQQQQz": "u",
+    "MQQQQQQQQzMQLQQQQQQHQQQQHQHQz": "v",
+    "MQLQQQQQQQQQHQQQQQLQzMQQQQQLQQQQHQHQQQLQQQQQQLQQQQLz": "w",
+    "MQQQLQQQQQQQQQzMQQQHQQQQQQQQQQQHQQQQQLQz": "x",
+    "MQQQQQQQLQQzMQLQQLQQQQQQQQQQQLQQz": "y",
+    "MQQQQQQQLQQQQQQzMQQQQQQQLQQQLQLQQQQQQQQQz": "z",
+}
+CONST_TICKETPLUS_CAPTCHA_LENGTH = 4
+CONST_TICKETPLUS_CAPTCHA_TRIES = 5
+CONST_TICKETPLUS_CAPTCHA_WAIT_MAX = 5.0
+CONST_TICKETPLUS_SIGNIN_RESULT_WAIT_MAX = 10.0
+CONST_TICKETPLUS_LOGIN_DIALOG_WAIT_MAX = 3.0
+CONST_TICKETPLUS_LOGIN_DIALOG_JS = (
+    "!!document.querySelector('.v-dialog--active input[placeholder=\"\u624b\u6a5f\u865f\u78bc *\"]')")
+CONST_TICKETPLUS_CAPTCHA_FIELD = 'div:has(> div.captcha) input'
+CONST_TICKETPLUS_SIGNIN_STATE_JS = '''
+    (() => {
+        const password = document.querySelector('input[type="password"]');
+        const form = password && (password.closest('form') || document);
+        if (!form) { return {}; }
+        const path = form.querySelector('div.captcha path');
+        const field = form.querySelector('div:has(> div.captcha) input');
+        const button = form.querySelector('button[type="submit"]');
+        const error = form.querySelector('.mb-2.red--text');
+        return {
+            path: path ? path.getAttribute('d') : '',
+            answer: field ? field.value : '',
+            has_password: !!password.value,
+            can_submit: !!button && !button.disabled,
+            error: error ? error.textContent.trim() : ''
+        };
+    })()
+'''
 
 # Order-failure wording. Shared by the dismissal scan and the queue check so the
 # two can never disagree about the same dialog: they used to carry separate
@@ -346,25 +423,171 @@ async def nodriver_ticketplus_detect_layout_style(tab, config_dict=None):
         return {'style': 0, 'found': False, 'button_enabled': False, 'error': str(exc)}
 
 
+async def _ticketplus_wait_signin_form(tab, config_dict, debug):
+    """Wait until the login dialog shows its fields and a country code.
+
+    Returns the country code, "" when it never showed up (the form is then left
+    for the user to submit), or None when the bot was paused meanwhile.
+    """
+    deadline = time.time() + CONST_TICKETPLUS_SIGNIN_FORM_WAIT_MAX
+    country_code = ""
+    while True:
+        try:
+            form = await tab.evaluate(CONST_TICKETPLUS_SIGNIN_FORM_JS)
+            if isinstance(form, dict):
+                country_code = form.get("country_code") or ""
+                if country_code and form.get("has_fields"):
+                    break
+        except Exception as exc:
+            debug.log(f"[TICKETPLUS SIGNIN] login form check error: {exc}")
+        if time.time() >= deadline:
+            debug.log("[TICKETPLUS SIGNIN] login form not complete after "
+                      f"{CONST_TICKETPLUS_SIGNIN_FORM_WAIT_MAX:.0f}s")
+            break
+        if await sleep_with_pause_check(tab, CONST_TICKETPLUS_SIGNIN_FORM_POLL_INTERVAL, config_dict):
+            return None
+    debug.log(f"[TICKETPLUS SIGNIN] country_code: {country_code}")
+    return country_code
+
+
+def is_ticketplus_account_configured(config_dict):
+    """Single source of truth for "can the bot log in to TicketPlus?".
+
+    Like the other platforms, an empty account or password means the user logs
+    in by hand.
+    """
+    accounts = config_dict["accounts"]
+    return bool(accounts["ticketplus_account"].strip() and accounts["ticketplus_password"].strip())
+
+
+def _ticketplus_read_captcha(path_data):
+    """Stage 2: the letters drawn by the login captcha's SVG path, "" if unknown."""
+    # "e" is no path command, only the exponent of a number.
+    commands = re.sub(r"[^A-DF-Za-df-z]", "", path_data)
+    answer = ""
+    while commands:
+        outline = next((o for o in CONST_TICKETPLUS_CAPTCHA_OUTLINES if commands.startswith(o)), None)
+        if outline is None:
+            return ""
+        answer += CONST_TICKETPLUS_CAPTCHA_OUTLINES[outline]
+        commands = commands[len(outline):]
+    return answer if len(answer) == CONST_TICKETPLUS_CAPTCHA_LENGTH else ""
+
+
+async def _ticketplus_wait_signin_state(tab, config_dict, is_done, timeout):
+    """Poll the login form until is_done(state). Returns the last state, or None
+    when the bot was paused."""
+    deadline = time.time() + timeout
+    while True:
+        state = await tab.evaluate(CONST_TICKETPLUS_SIGNIN_STATE_JS)
+        state = state if isinstance(state, dict) else {}
+        if is_done(state) or time.time() >= deadline:
+            return state
+        if await sleep_with_pause_check(tab, CONST_TICKETPLUS_SIGNIN_FORM_POLL_INTERVAL, config_dict):
+            return None
+
+
+async def _ticketplus_fill_captcha(tab, config_dict, refused_path, debug):
+    """Stage 2: read the captcha and type it. Returns the path that was read, ""
+    when the form is left to the user, None when the bot was paused.
+
+    refused_path is the image of a wrong answer. It stays on the page until the
+    next one has loaded.
+    """
+    # The dialog can load a second image right after the first one, so the image
+    # is compared again once the answer is in the field.
+    for _ in range(CONST_TICKETPLUS_CAPTCHA_TRIES):
+        state = await _ticketplus_wait_signin_state(
+            tab, config_dict, lambda s: s.get("path") not in (None, "", refused_path),
+            CONST_TICKETPLUS_CAPTCHA_WAIT_MAX)
+        if state is None:
+            return None
+        path_data = state.get("path")
+        path_data = "" if path_data == refused_path else path_data
+        answer = _ticketplus_read_captcha(path_data or "")
+        if not answer:
+            reason = "has an unknown letter shape" if path_data else "did not load"
+            debug.log(f"[TICKETPLUS SIGNIN] captcha {reason}; please type it and press login by hand")
+            return ""
+
+        field = await tab.query_selector(CONST_TICKETPLUS_CAPTCHA_FIELD)
+        await field.click()
+        await field.apply('function (element) {element.value = ""; } ')
+        await field.send_keys(answer)
+        state = await _ticketplus_wait_signin_state(
+            tab, config_dict,
+            lambda s: s.get("path") != path_data or (s.get("can_submit") and not s.get("error")), 2.0)
+        if state is None:
+            return None
+        if state.get("path") != path_data or state.get("answer") != answer:
+            debug.log("[TICKETPLUS SIGNIN] captcha changed while typing, reading it again")
+            continue
+        debug.log(f"[TICKETPLUS SIGNIN] captcha: {answer}")
+        if state.get("can_submit"):
+            return path_data
+        break
+    debug.log("[TICKETPLUS SIGNIN] login button is not available; please check the form and log in by hand")
+    return ""
+
+
+async def _ticketplus_press_enter(tab):
+    await tab.send(cdp.input_.dispatch_key_event("keyDown", code="Enter", key="Enter", text="\r", windows_virtual_key_code=13))
+    await tab.send(cdp.input_.dispatch_key_event("keyUp", code="Enter", key="Enter", text="\r", windows_virtual_key_code=13))
+
+
+async def _ticketplus_sign_in_with_captcha(tab, config_dict, is_auto_submit, debug):
+    """Stage 2: type the captcha and log in. Returns (is_filled_form, is_submited).
+
+    Only a wrong captcha is tried again: the site then keeps the account and the
+    password. Any other refusal empties them, and repeating it could lock the
+    account, so it is left to the user.
+    """
+    is_submited = False
+    path_data = ""
+    for _ in range(CONST_TICKETPLUS_CAPTCHA_TRIES):
+        path_data = await _ticketplus_fill_captcha(tab, config_dict, path_data, debug)
+        if path_data is None:
+            return False, is_submited  # paused: start over after the pause
+        if path_data and not is_auto_submit:
+            debug.log("[TICKETPLUS SIGNIN] country code is not +886; please check it and press login by hand")
+        if not path_data or not is_auto_submit:
+            return True, is_submited
+
+        debug.log("[TICKETPLUS SIGNIN] press enter")
+        await _ticketplus_press_enter(tab)
+        is_submited = True
+        deadline = time.time() + CONST_TICKETPLUS_SIGNIN_RESULT_WAIT_MAX
+        state = {}
+        while not state.get("error"):
+            if await nodriver_ticketplus_is_signin(tab):
+                debug.log("[TICKETPLUS SIGNIN] logged in")
+                return True, True
+            if time.time() >= deadline:
+                debug.log("[TICKETPLUS SIGNIN] no answer from the site; please check the login form")
+                return True, True
+            state = await _ticketplus_wait_signin_state(tab, config_dict, lambda s: s.get("error"), 0.4)
+            if state is None:
+                return False, True
+        if not state.get("has_password"):
+            debug.log(f"[TICKETPLUS SIGNIN] login refused: {state['error']}; please check the account and password")
+            return True, True
+        debug.log(f"[TICKETPLUS SIGNIN] captcha refused: {state['error']}")
+    debug.log("[TICKETPLUS SIGNIN] captcha refused too many times; please log in by hand")
+    return True, is_submited
+
+
 async def nodriver_ticketplus_account_sign_in(tab, config_dict):
     debug = util.create_debug_logger(config_dict)
     debug.log("[TICKETPLUS SIGNIN] nodriver_ticketplus_account_sign_in")
     is_filled_form = False
     is_submited = False
 
-    ticketplus_account = config_dict["accounts"]["ticketplus_account"]
+    ticketplus_account = config_dict["accounts"]["ticketplus_account"].strip()
     ticketplus_password = config_dict["accounts"]["ticketplus_password"].strip()
 
-    # manually keyin verify code.
-    country_code = ""
-    try:
-        my_css_selector = 'input[placeholder="\u5340\u78bc"]'
-        el_country = await tab.query_selector(my_css_selector)
-        if el_country:
-            country_code = await el_country.apply('function (element) { return element.value; } ')
-            debug.log(f"[TICKETPLUS SIGNIN] country_code: {country_code}")
-    except Exception as exc:
-        debug.log(f"[TICKETPLUS SIGNIN] country code error: {exc}")
+    country_code = await _ticketplus_wait_signin_form(tab, config_dict, debug)
+    if country_code is None:
+        return is_filled_form, is_submited
 
     is_account_assigned = False
     try:
@@ -390,14 +613,22 @@ async def nodriver_ticketplus_account_sign_in(tab, config_dict):
                 await asyncio.sleep(random.uniform(0.1, 0.3))
                 is_filled_form = True
 
-                if country_code=="+886":
+                if await tab.query_selector(CONST_TICKETPLUS_CAPTCHA_FIELD):
+                    if not config_dict["ocr_captcha"]["enable"]:
+                        debug.log("[TICKETPLUS SIGNIN] OCR is off; please type the captcha and press login by hand")
+                    else:
+                        is_filled_form, is_submited = await _ticketplus_sign_in_with_captcha(
+                            tab, config_dict, country_code == "+886", debug)
+                elif country_code=="+886":
                     # only this case to auto sumbmit.
                     debug.log("[TICKETPLUS SIGNIN] press enter")
-                    await tab.send(cdp.input_.dispatch_key_event("keyDown", code="Enter", key="Enter", text="\r", windows_virtual_key_code=13))
-                    await tab.send(cdp.input_.dispatch_key_event("keyUp", code="Enter", key="Enter", text="\r", windows_virtual_key_code=13))
+                    await _ticketplus_press_enter(tab)
                     await asyncio.sleep(random.uniform(0.8, 1.2))
                     # PS: ticketplus country field may not located at your target country.
                     is_submited = True
+                else:
+                    debug.log("[TICKETPLUS SIGNIN] country code is not +886; "
+                              "please check it and press login by hand")
         except Exception as exc:
             debug.log(f"[TICKETPLUS SIGNIN] password input error: {exc}")
             pass
@@ -424,7 +655,7 @@ async def nodriver_ticketplus_account_auto_fill(tab, config_dict):
     # auto fill account info.
     debug = util.create_debug_logger(config_dict)
     is_user_signin = False
-    if len(config_dict["accounts"]["ticketplus_account"]) > 0:
+    if is_ticketplus_account_configured(config_dict):
         is_user_signin = await nodriver_ticketplus_is_signin(tab)
         if not is_user_signin:
             await asyncio.sleep(0.1)
@@ -464,6 +695,42 @@ async def nodriver_ticketplus_account_auto_fill(tab, config_dict):
                     _state["signin_form_filled"] = True
 
     return is_user_signin
+
+
+async def _ticketplus_wait_login_dialog(tab, config_dict):
+    """Stage 2: after the order page was opened, wait for the login dialog.
+
+    Without a login the site goes back to the event page and opens the dialog a
+    moment later. Opening the order page again before that resets it.
+    """
+    if await nodriver_ticketplus_is_signin(tab):
+        return
+    deadline = time.time() + CONST_TICKETPLUS_LOGIN_DIALOG_WAIT_MAX
+    while time.time() < deadline and await tab.evaluate(CONST_TICKETPLUS_LOGIN_DIALOG_JS) is not True:
+        if await sleep_with_pause_check(tab, CONST_TICKETPLUS_SIGNIN_FORM_POLL_INTERVAL, config_dict):
+            return
+
+
+async def _ticketplus_handle_login_dialog(tab, config_dict, debug):
+    """Stage 2: True while the login dialog is open, so the page is left alone.
+
+    Logs in when an account is set and has not been tried yet. Otherwise the
+    user logs in by hand.
+    """
+    is_open = await tab.evaluate(CONST_TICKETPLUS_LOGIN_DIALOG_JS) is True
+    if not is_open or await nodriver_ticketplus_is_signin(tab):
+        _state["login_wait_told"] = False
+        return False
+    is_configured = is_ticketplus_account_configured(config_dict)
+    if is_configured and not _state.get("signin_form_filled", False):
+        is_filled_form, _ = await nodriver_ticketplus_account_sign_in(tab, config_dict)
+        # A login that went through may be needed again once it has expired.
+        _state["signin_form_filled"] = is_filled_form and not await nodriver_ticketplus_is_signin(tab)
+    elif not _state.get("login_wait_told", False):
+        _state["login_wait_told"] = True
+        reason = "Automatic login stopped" if is_configured else "No account/password configured"
+        debug.log(f"[TICKETPLUS SIGNIN] {reason}, please log in by hand; waiting for the login")
+    return True
 
 
 async def _ticketplus_click_refresh_button(tab, debug):
@@ -630,6 +897,7 @@ async def nodriver_ticketplus_date_auto_select(tab, config_dict):
                         debug.log(f"[TicketPlus DATE] Vue data: date={target_session.get('date', '')} sessionId={session_id}")
                         await tab.get(order_url)
                         is_date_clicked = True
+                        await _ticketplus_wait_login_dialog(tab, config_dict)
 
         except Exception as exc:
             debug.log(f"[TicketPlus DATE] Vue data navigation failed: {exc}")
@@ -669,8 +937,8 @@ async def nodriver_ticketplus_date_auto_select(tab, config_dict):
             # every other platform when everything is excluded.
             click_result = await tab.evaluate(f'''
                 (function() {{
-                    const originalKeyword = '{original_keyword}';
-                    const autoSelectMode = '{auto_select_mode}';
+                    const originalKeyword = {json.dumps(original_keyword)};
+                    const autoSelectMode = {json.dumps(auto_select_mode)};
                     const dateAutoFallback = {'true' if date_auto_fallback else 'false'};
                     const allowedIndexes = {json.dumps(allowed_indexes)};
 
@@ -824,17 +1092,16 @@ async def nodriver_ticketplus_date_auto_select(tab, config_dict):
             elif not formated_area_list or len(formated_area_list) == 0:
                 debug.log("[TicketPlus DATE] No available tickets (all sold out), waiting for refresh...")
 
-        if auto_reload_coming_soon_page_enable and is_vue_ready and (not formated_area_list or len(formated_area_list) == 0):
+        if (auto_reload_coming_soon_page_enable and is_vue_ready and not formated_area_list
+                and is_page_reload_enabled(config_dict, debug, "TicketPlus DATE")):
             try:
                 reload_interval = util.get_reload_interval(config_dict)
-                if reload_interval > 0:
-                    debug.log(f"[TicketPlus DATE] Waiting {reload_interval}s before auto-reload...")
-                    await asyncio.sleep(reload_interval)
-                else:
-                    await asyncio.sleep(1.0)
+                debug.log(f"[TicketPlus DATE] Waiting {reload_interval}s before auto-reload...")
+                is_reload_needed = await wait_before_reload(tab, reload_interval, config_dict)
 
-                clicked = await _ticketplus_click_refresh_button(tab, debug)
-                if not clicked:
+                if not is_reload_needed:
+                    debug.log("[TicketPlus DATE] Page changed or paused, reload skipped")
+                elif not await _ticketplus_click_refresh_button(tab, debug):
                     await tab.reload()
                     debug.log("[TicketPlus DATE] Page reloaded, waiting for content...")
                     await asyncio.sleep(0.5)
@@ -844,11 +1111,16 @@ async def nodriver_ticketplus_date_auto_select(tab, config_dict):
     return is_date_clicked
 
 
-async def nodriver_ticketplus_unified_select(tab, config_dict, area_keyword):
-    """TicketPlus unified selector - language-independent ticket type/area selection."""
+async def nodriver_ticketplus_unified_select(tab, config_dict, area_keyword, allow_fallback=True):
+    """TicketPlus unified selector - language-independent ticket type/area selection.
+
+    allow_fallback=False keeps a missed keyword from falling back to any area,
+    so the caller can try its remaining keywords first.
+    """
     debug = util.create_debug_logger(config_dict)
     auto_select_mode = config_dict["area_auto_select"]["mode"]
-    area_auto_fallback = config_dict.get('area_auto_fallback', False)
+    fallback_enabled = config_dict.get('area_auto_fallback', False)
+    area_auto_fallback = fallback_enabled and allow_fallback
     ticket_number = config_dict["ticket_number"]
     keyword_exclude = config_dict.get("keyword_exclude", "")
 
@@ -922,14 +1194,14 @@ async def nodriver_ticketplus_unified_select(tab, config_dict, area_keyword):
 
         js_result = await tab.evaluate(f'''
             (function() {{
-                const keyword = '{area_keyword}';
+                const keyword = {json.dumps(area_keyword)};
                 const ticketNumber = {ticket_number};
-                const autoSelectMode = '{auto_select_mode}';
+                const autoSelectMode = {json.dumps(auto_select_mode)};
                 const areaAutoFallback = {'true' if area_auto_fallback else 'false'};
                 const keywordArray = keyword.split(' ');
                 const keyword1 = keywordArray[0] || '';
                 const keyword2 = keywordArray[1] || '';
-                const excludeKeywords = {exclude_keywords};
+                const excludeKeywords = {json.dumps(exclude_keywords)};
 
                 console.log('Unified selector execution - keyword:', keyword, 'tickets:', ticketNumber, 'mode:', autoSelectMode, 'fallback:', areaAutoFallback);
 
@@ -1164,6 +1436,8 @@ async def nodriver_ticketplus_unified_select(tab, config_dict, area_keyword):
                     selected_type = result.get('type', '')
                     selected_name = result.get('selected', '')
                     debug.log(f"Selection successful - type: {selected_type}, item: {selected_name}")
+                elif result.get('strict_mode') and fallback_enabled:
+                    debug.log(f"[AREA FALLBACK] No purchasable area matches '{area_keyword}', fallback waits for the remaining keywords")
                 elif result.get('strict_mode'):
                     kw = result.get('attempted_keyword') or area_keyword
                     if result.get('keyword_in_sold_out'):
@@ -1693,6 +1967,31 @@ async def _ticketplus_monitor_queue(tab, config_dict, debug):
     return "timeout"
 
 
+async def _ticketplus_select_by_keywords(tab, config_dict, keyword_array):
+    """Select an area by trying the keywords in order; True once one is selected.
+
+    Only the last keyword may fall back: a fallback clicks an area and ends the
+    search, so allowing it earlier would skip the keywords not tried yet.
+    """
+    debug = util.create_debug_logger(config_dict)
+
+    if not keyword_array:
+        debug.log("[TicketPlus AREA KEYWORD] No keyword specified, using auto select mode")
+        return await nodriver_ticketplus_unified_select(tab, config_dict, "")
+
+    total = len(keyword_array)
+    for index, keyword in enumerate(keyword_array, start=1):
+        debug.log(f"[TicketPlus AREA KEYWORD] Trying keyword #{index}/{total}: '{keyword}'")
+        if await nodriver_ticketplus_unified_select(
+                tab, config_dict, keyword, allow_fallback=(index == total)):
+            debug.log(f"[TicketPlus AREA KEYWORD] Area selected at keyword #{index}: '{keyword}'")
+            return True
+        debug.log(f"[TicketPlus AREA KEYWORD] Keyword #{index} failed")
+
+    debug.log(f"[TicketPlus AREA KEYWORD] All {total} keywords failed to match")
+    return False
+
+
 async def nodriver_ticketplus_order(tab, config_dict, ocr, Captcha_Browser):
     """TicketPlus order processing - supports three layout detection modes.
 
@@ -1743,27 +2042,7 @@ async def nodriver_ticketplus_order(tab, config_dict, ocr, Captcha_Browser):
 
     debug.log(f"Ticket selection is always required (TicketPlus quirk)")
 
-    is_price_assign_by_bot = False
-    keyword_matched = False
-
-    if len(keyword_array) > 0:
-        for keyword_index, area_keyword_item in enumerate(keyword_array):
-            debug.log(f"[TicketPlus AREA KEYWORD] Trying keyword #{keyword_index + 1}/{len(keyword_array)}: '{area_keyword_item}'")
-
-            is_price_assign_by_bot = await nodriver_ticketplus_unified_select(tab, config_dict, area_keyword_item)
-
-            if is_price_assign_by_bot:
-                keyword_matched = True
-                debug.log(f"[TicketPlus AREA KEYWORD] Keyword #{keyword_index + 1} matched: '{area_keyword_item}' [OK]")
-                break
-
-            debug.log(f"[TicketPlus AREA KEYWORD] Keyword #{keyword_index + 1} failed, trying next...")
-
-        if not keyword_matched:
-            debug.log(f"[TicketPlus AREA KEYWORD] All {len(keyword_array)} keywords failed to match")
-    else:
-        debug.log(f"[TicketPlus AREA KEYWORD] No keyword specified, using auto select mode")
-        is_price_assign_by_bot = await nodriver_ticketplus_unified_select(tab, config_dict, "")
+    is_price_assign_by_bot = await _ticketplus_select_by_keywords(tab, config_dict, keyword_array)
 
     is_need_refresh = not is_price_assign_by_bot
 
@@ -1814,11 +2093,12 @@ async def nodriver_ticketplus_order(tab, config_dict, ocr, Captcha_Browser):
     else:
         debug.log("Ticket selection failed, cannot continue")
 
-        auto_reload_interval = util.get_reload_interval(config_dict)
-        if auto_reload_interval >= 0:
-            if auto_reload_interval > 0:
-                debug.log(f"[AUTO RELOAD] Waiting {auto_reload_interval} seconds before reload...")
-                await asyncio.sleep(auto_reload_interval)
+        if is_page_reload_enabled(config_dict, debug, "AUTO RELOAD"):
+            auto_reload_interval = util.get_reload_interval(config_dict)
+            debug.log(f"[AUTO RELOAD] Waiting {auto_reload_interval} seconds before reload...")
+            if not await wait_before_reload(tab, auto_reload_interval, config_dict):
+                debug.log("[AUTO RELOAD] Page changed or paused, reload skipped")
+                return
             debug.log("[AUTO RELOAD] Refreshing ticket count...")
             try:
                 clicked = await _ticketplus_click_refresh_button(tab, debug)
@@ -2212,6 +2492,9 @@ async def nodriver_ticketplus_main(tab, url, config_dict, ocr, Captcha_Browser):
                 await tab.get(config_dict["homepage"])
             except Exception as e:
                 pass
+
+    if home_url != url.lower() and await _ticketplus_handle_login_dialog(tab, config_dict, debug):
+        return _get_status()
 
     # https://ticketplus.com.tw/activity/XXX
     if '/activity/' in url.lower():

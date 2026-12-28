@@ -1,7 +1,7 @@
 # 機制 12：錯誤處理 (Stage 12)
 
 **文件說明**：說明搶票系統的錯誤分類、重試策略與各平台特殊錯誤處理機制
-**最後更新**：2026-11-04
+**最後更新**：2026-12-25
 
 ---
 
@@ -148,8 +148,9 @@ TixCraft 售完偵測使用非阻塞式冷卻機制：
 ### 自動刷新頁面
 
 當選票失敗時，依 `auto_reload_page_interval` 設定自動刷新：
-- `interval = 0`：立即刷新
+- `interval = 0`：停用。頁面沒有可選項目時留在原頁，由 `is_page_reload_enabled()` 判斷。送出失敗、頁面出錯、拓元票數頁張數不足，以及 Ticketmaster 連續 30 次選不到張數時，仍會立即刷新
 - `interval > 0`：等待 N 秒後刷新
+- 不是有限數字的值（文字、空值、NaN）在讀取設定時改成 0（`settings.normalize_reload_interval()`）
 - 勾選區間刷新時，每次等待由 `util.get_reload_interval()` 在下限與上限之間重新取值
 - 透過 `tab.reload()` 重新載入頁面
 

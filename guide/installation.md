@@ -2,7 +2,7 @@
 文件說明：協助使用者完成 Tickets Hunter 執行檔版本的安裝與首次執行
 分類：Getting Started (level: 1)
 目標受眾：初學者
-最後更新：2026-11-12
+最後更新：2026-12-28
 -->
 
 # 安裝與首次執行指南
@@ -25,7 +25,7 @@
 
 **注意：**
 - 千位分隔符號的逗號不受影響（如 `3,280` 仍然有效）
-- 空格仍然表示 AND 邏輯（如 `週六 19:30` 表示同時包含「週六」**且**「19:30」）
+- 空格仍然表示 AND 邏輯（如 `(六) 19:30` 表示同時包含「(六)」**且**「19:30」）
 
 詳細說明請參閱 [關鍵字與回退機制](keyword-mechanism.md)。
 
@@ -66,10 +66,11 @@ tickets_hunter/
 │   ├── settings.js
 │   └── dist/
 │
-├── settings.json                # 設定檔範本
 ├── README_Release.txt           # 使用說明
-└── CHANGELOG.md                 # 版本更新記錄
+└── CHANGELOG.txt                # 版本更新記錄
 ```
+
+設定檔 `settings.json` 不在 ZIP 裡，第一次在設定頁按「存檔」或「搶票」後才會產生。
 
 **⚠️ 重要提醒**：
 - **請勿刪除 `_internal/` 資料夾**，它包含所有執行檔共用的依賴函式庫
@@ -93,17 +94,26 @@ tickets_hunter/
 #### 📋 基本設定頁籤
 - **網址（homepage）**：票務平台的活動網址
   - 範例：`https://tixcraft.com/activity/game/XXXX`
-- **票數（ticket_number）**：想買的票數（1-4）
-- **日期關鍵字**：想選擇的日期（例如：`11/16;11/17;週六`）
+- **票數（ticket_number）**：想買的張數（1-10，請依活動限購張數選擇）
+- **日期關鍵字**：想選擇的日期（例如：`11/16;11/17;(六)`）
 - **區域關鍵字**：想選擇的區域（例如：`搖滾A;VIP;1F`）
 - **日期自動遞補**：當找不到日期關鍵字時的行為（開啟/關閉）
 - **區域自動遞補**：當找不到區域關鍵字時的行為（開啟/關閉）
 
 #### ⚙️ 進階設定頁籤
-- **驗證碼設定**：OCR 自動辨識選項
-- **優惠代碼**：特定活動需要的會員序號或優惠代碼（KKTIX、TicketPlus）⭐ 新增功能
-- **音效設定**：成功時播放提示音
-- **瀏覽器選項**：無頭模式、擴充套件等
+- **提醒與通知**：提示音、Discord 與 Telegram 通知
+- **頁面刷新**：自動刷新頁面間隔
+- **瀏覽器與連線**：視窗大小、Proxy、無圖形界面模式等
+- **OCR**：驗證碼自動辨識與自動送出
+
+#### ❓ 驗證問題頁籤
+- **使用者自定字典**：驗證問題的答案
+- **優惠代碼**：活動要求的會員序號或優惠代碼
+
+#### 🔑 自動填表單頁籤
+- 各售票網站的帳號密碼與 Cookie、聯絡人資料
+
+設定頁只會顯示目前售票網站用得到的欄位，請先在「基本設定」填好網址。
 
 ### 3.3 填寫基本設定
 
@@ -134,7 +144,7 @@ https://ticket.ibon.com.tw/ActivityInfo/Details/25EXAMPLE
 
 **說明**：想買的票數
 
-**可選值**：1-4 張（依活動規定）
+**可選值**：1-10 張（多數活動限購 1-4 張）
 
 **注意**：請遵守活動規定，超過限制可能導致購票失敗
 
@@ -142,7 +152,9 @@ https://ticket.ibon.com.tw/ActivityInfo/Details/25EXAMPLE
 
 ##### 3️⃣ 日期關鍵字
 
-填寫想選擇的日期文字，例如：`11/16;11/17;週六`
+填寫想選擇的日期文字，例如：`11/16;11/17;(六)`
+
+關鍵字是照字比對：頁面寫「(六)」就填 `(六)`，填「週六」會對不到。
 
 | 語法 | 說明 | 範例 |
 |------|------|------|
@@ -172,7 +184,7 @@ https://ticket.ibon.com.tw/ActivityInfo/Details/25EXAMPLE
 
 | 設定 | 關閉（嚴格模式） | 開啟（自動遞補） |
 |------|------------------|------------------|
-| **行為** | 關鍵字失敗時暫停等待 | 關鍵字失敗時自動選擇 |
+| **行為** | 關鍵字都對不上時不選，持續刷新等待 | 關鍵字都對不上時自動選擇 |
 | **適用** | 只要特定日期/區域 | 任何票都可以 |
 
 ---
@@ -194,7 +206,7 @@ https://ticket.ibon.com.tw/ActivityInfo/Details/25EXAMPLE
 
 ---
 
-## 🛡️ Windows Defender 處理
+## Windows Defender 處理
 
 首次執行 `settings.exe` 時，Windows Defender SmartScreen 可能會顯示「威脅已阻止」提示。這是因為執行檔沒有數位簽章（需要昂貴的簽章憑證），並非真的病毒。
 
@@ -228,29 +240,14 @@ https://ticket.ibon.com.tw/ActivityInfo/Details/25EXAMPLE
 
 ---
 
-## 🔽 首次自動下載 Chrome
+## 🔽 Chrome 瀏覽器
 
-搶票引擎首次執行時，會自動下載一份獨立的 Chrome 瀏覽器。
+搶票引擎會優先使用電腦上已安裝的 Google Chrome。**找不到 Chrome 時**，才會自動下載一份獨立的 Chrome（約 100-200 MB），放在程式資料夾的 `webdriver/`，不會影響您的其他瀏覽器。
 
-### 下載過程
-
-1. 首次執行 `nodriver_tixcraft.exe` 時，會顯示：
-   ```
-   Downloading Chrome browser... (約 100-200 MB)
-   ```
-
-2. 下載位置：
-   - Windows：`%LOCALAPPDATA%\nodriver\`
-   - 不會影響您現有的 Chrome 瀏覽器
-
-3. 下載時間：約 2-5 分鐘（視網路速度）
-
-4. 下載完成後，後續執行會直接使用已下載的 Chrome，速度變快
-
-**⚠️ 注意**：
-- 首次執行請保持網路暢通
-- 下載完成前請勿關閉程式
-- 如果下載失敗，請重新執行，程式會自動重試
+**需要下載時請注意**：
+- 保持網路暢通，下載完成前不要關閉程式
+- 下載失敗時重新執行，程式會再試一次
+- 下載完成後，之後的執行會直接使用這份 Chrome
 
 ---
 
@@ -268,7 +265,7 @@ https://ticket.ibon.com.tw/ActivityInfo/Details/25EXAMPLE
 2. 檢查防毒軟體是否阻擋（加入排除清單）
 3. 使用「以系統管理員身分執行」
 
-### Q2: 出現「找不到 python310.dll」錯誤？
+### Q2: 出現「找不到 python314.dll」錯誤？
 
 **原因**：`_internal/` 資料夾被刪除或移動
 
@@ -276,9 +273,9 @@ https://ticket.ibon.com.tw/ActivityInfo/Details/25EXAMPLE
 
 ### Q3: 首次執行很慢？
 
-**原因**：正常現象，首次執行會自動下載 Chrome 瀏覽器（約 100-200MB）
+**原因**：電腦沒有安裝 Chrome 時，首次執行會自動下載一份（約 100-200MB）
 
-**解決方案**：耐心等待下載完成，後續執行會變快
+**解決方案**：等待下載完成，或先安裝 Google Chrome 再執行
 
 ### Q4: 設定介面無法開啟（瀏覽器沒有自動開啟）？
 
@@ -291,7 +288,7 @@ https://ticket.ibon.com.tw/ActivityInfo/Details/25EXAMPLE
 2. 如果仍無法開啟，**修改 Port 號碼**：
    - 先手動編輯 `settings.json`，在 `advanced` 區塊加入 `"server_port": 16889`
    - 重新啟動設定介面
-   - 或參考[設定介面 Port 說明](settings-guide.md#設定介面-portserver_port-v202512-新增)
+   - 或參考[設定介面 Port 說明](settings-guide.md#設定介面-portserver_port)
 3. 檢查防火牆設定
 4. 重新執行 `settings.exe`
 
@@ -306,7 +303,8 @@ netsh interface ipv4 show excludedportrange protocol=tcp
 
 **注意**：
 - Windows 版本限定 Windows 10/11（64-bit）
-- 首次執行時仍需下載 Chrome
+- 那台電腦沒有安裝 Chrome 時，首次執行會自動下載
+- `settings.json` 含有帳號密碼與 Cookie，不要複製到別人的電腦
 
 ### Q6: 如何更新到新版本？
 
@@ -340,4 +338,4 @@ netsh interface ipv4 show excludedportrange protocol=tcp
 
 **安裝完成！祝您搶票成功！** 🎉
 
-*最後更新：2026-11-12*
+*最後更新：2026-12-28*

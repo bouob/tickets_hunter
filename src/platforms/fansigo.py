@@ -419,7 +419,7 @@ async def nodriver_fansigo_signin(tab, url, config_dict):
         return False
 
     # On FANSI GO login page: click "other method" to go to Cognito
-    if "go.fansi.me/login" in url:
+    if util.is_site_url(url, "go.fansi.me") and "go.fansi.me/login" in url:
         try:
             js_result = await tab.evaluate(_fansigo_other_login_js())
             if js_result == 'clicked':

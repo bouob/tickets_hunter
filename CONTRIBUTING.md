@@ -172,7 +172,7 @@ git push origin fix/123-ticketplus-date-list
 
 ## 程式碼規範
 
-- **Python 版本**：3.11.9+
+- **Python 版本**：3.14（建議 3.14.11；3.11 以下無法安裝相依套件）
 - **Emoji 限制**：`.py` 檔案禁止使用 emoji，`.md` 檔案允許
 - **除錯輸出**：使用 `DebugLogger`（`debug = util.create_debug_logger(config_dict)`），禁止 `print()`
 - **函式命名**：平台函式使用 `nodriver_{platform}_{function}()` 格式，以 `tab, config_dict` 為首參數

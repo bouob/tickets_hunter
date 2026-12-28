@@ -8,15 +8,11 @@
 
 import os
 import sys
-from PyInstaller.utils.hooks import collect_data_files
 
 block_cipher = None
 
 # Get the project root directory (parent of build_scripts)
 project_root = os.path.abspath(os.path.join(SPECPATH, '..'))
-
-# Collect ddddocr data files (including .onnx models)
-ddddocr_datas = collect_data_files('ddddocr')
 
 a = Analysis(
     [os.path.join(project_root, 'src', 'settings.py')],
@@ -26,7 +22,10 @@ a = Analysis(
         (os.path.join(project_root, 'src', 'www'), 'www'),
         (os.path.join(project_root, 'src', 'assets'), 'assets'),
         # settings.json excluded - program generates it automatically
-    ] + ddddocr_datas,
+        # Builtin OCR models: ocr_engine.py reads them from beside itself, so
+        # they must land in _internal/ocr_models (one copy for both programs).
+        (os.path.join(project_root, 'src', 'ocr_models'), 'ocr_models'),
+    ],
     hiddenimports=[
         # Tornado web framework
         'tornado',
@@ -37,8 +36,8 @@ a = Analysis(
         # Shared utilities (important!)
         'util',
         'NonBrowser',
-        # Optional: ddddocr (if settings.py uses it)
-        'ddddocr',
+        # Captcha OCR used by the /ocr endpoint
+        'ocr_engine',
         'onnxruntime',
         # Image processing (if needed)
         'PIL',
@@ -54,7 +53,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[
         # tools/captcha_trainer/ installs torch into the same venv, and the
-        # ddddocr hiddenimport above reaches it: a local build measured
+        # old ddddocr hiddenimport reached it: a local build measured
         # 3984MB for this spec against 307MB for nodriver_tixcraft.spec,
         # which already carried these entries. CI installs only
         # requirement.txt and so never saw it.

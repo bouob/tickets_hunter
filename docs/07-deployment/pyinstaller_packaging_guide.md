@@ -1,7 +1,7 @@
 # Tickets Hunter 打包部署指南
 
 **文件說明**：Tickets Hunter 打包部署完整指南，涵蓋 GitHub Actions 自動化打包、本地測試打包、PyInstaller 技術細節與疑難排解。
-**最後更新**：2025-11-24
+**最後更新**：2026-12-28
 
 ---
 
@@ -84,8 +84,9 @@ dist/
 │   ├── settings.exe                   # 網頁設定介面
 │   ├── config_launcher.exe            # 多設定檔管理器
 │   ├── _internal/                     # 共用依賴（Python runtime + 模組）
-│   │   ├── python310.dll
-│   │   ├── ddddocr/
+│   │   ├── python314.dll
+│   │   ├── ocr_models/               # 內建驗證碼模型（default、beta）
+│   │   ├── onnxruntime/
 │   │   ├── zendriver/
 │   │   └── ... (其他依賴)
 │   ├── webdriver/                     # 瀏覽器擴充套件
@@ -115,7 +116,7 @@ dist/
 **觸發條件**：推送 Git tag（格式：`v*`，例如 `v2025.11.24`）
 
 **執行步驟**：
-1. **環境準備**：設定 Python 3.11.9 環境
+1. **環境準備**：設定 Python 3.14.11 環境
 2. **安裝依賴**：安裝 `requirement.txt` + PyInstaller
 3. **打包 3 個 exe**：
    - `nodriver_tixcraft.exe`（NoDriver 版本，最大）
@@ -151,7 +152,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11.9'  # 固定 Python 版本
+          python-version: '3.14.11'  # 固定 Python 版本
 
       - name: Build executables with PyInstaller
         run: |
@@ -220,8 +221,8 @@ build_scripts\build_and_test.bat
 **結構測試**（Test 1-10）：
 1. 檢查 3 個 exe 是否存在
 2. 檢查 `_internal/` 目錄是否存在
-3. 檢查 `python310.dll` 是否存在
-4. 檢查 `ddddocr` 模組是否存在
+3. 檢查 `python314.dll` 是否存在
+4. 檢查 `ocr_models/` 內建模型是否存在
 5. 檢查 `onnxruntime` 模組是否存在
 6. 檢查 `webdriver/` 目錄是否存在
 7. 檢查 `assets/` 目錄是否存在
@@ -284,16 +285,15 @@ Tickets Hunter 使用 **3 個獨立的 .spec 設定檔**，每個對應一個 ex
 # Tickets Hunter - ZenDriver Version Build Specification
 # =============================================================================
 
-from PyInstaller.utils.hooks import collect_data_files
-
 block_cipher = None
 
-# 收集 ddddocr 資料檔案（ONNX 模型、字體等）
-datas = collect_data_files('ddddocr')
+# 內建驗證碼模型：ocr_engine.py 從自己所在的目錄讀取，
+# 所以要放進 _internal/ocr_models
+datas = [('../src/ocr_models', 'ocr_models')]
 
 a = Analysis(
     ['../src/nodriver_tixcraft.py'],  # 主程式入口
-    pathex=[],
+    pathex=['../src'],
     binaries=[],
     datas=datas,  # 資料檔案
     hiddenimports=[
@@ -302,12 +302,12 @@ a = Analysis(
         'zendriver.cdp',
         'zendriver.core.config',
         # 驗證碼辨識
-        'ddddocr',
+        'ocr_engine',
         'onnxruntime',
         'onnxruntime.capi.onnxruntime_pybind11_state',
         # 影像處理
-        'cv2',
         'PIL',
+        'numpy',
         # 網路
         'urllib3',
         'websockets',
@@ -368,7 +368,7 @@ coll = COLLECT(
 **目的**：打包非 Python 程式碼的資源檔案
 
 **Tickets Hunter 策略**：
-- ✅ 打包 `ddddocr` 資料檔案（使用 `collect_data_files()`）
+- ✅ 打包 `src/ocr_models/` 內建驗證碼模型（放進 `_internal/ocr_models`）
 - ❌ **不打包** `webdriver/`, `assets/`, `www/`（改用 xcopy 複製）
 - ❌ **不打包** `settings.json`（由程式自動生成）
 
@@ -388,14 +388,14 @@ hiddenimports=[
     'zendriver.cdp',
     'zendriver.core.config',
 
-    # 驗證碼辨識（ddddocr + ONNX Runtime）
-    'ddddocr',
+    # 驗證碼辨識（專案內建的 ocr_engine + ONNX Runtime）
+    'ocr_engine',
     'onnxruntime',
-    'onnxruntime.capi.onnxruntime_pybind11_state',  # 重要！缺少會導致 ddddocr 無法使用
+    'onnxruntime.capi.onnxruntime_pybind11_state',  # 重要！缺少會導致驗證碼辨識無法使用
 
     # 影像處理
-    'cv2',  # OpenCV
     'PIL',  # Pillow
+    'numpy',
 
     # 網路
     'urllib3',
@@ -456,12 +456,12 @@ excludes=[
 #### Q2: 為什麼 `onnxruntime.capi.onnxruntime_pybind11_state` 必須加入 `hiddenimports`？
 
 **原因**：
-- `ddddocr` 依賴 ONNX Runtime 進行模型推論
+- 專案內建的 `ocr_engine` 依賴 ONNX Runtime 進行模型推論
 - ONNX Runtime 使用動態匯入載入 C++ 擴充套件
 - PyInstaller 無法自動偵測，必須明確指定
 
 **症狀**：
-- 缺少此模組會導致 `ddddocr` 初始化失敗
+- 缺少此模組會導致驗證碼辨識初始化失敗
 - 錯誤訊息：`ModuleNotFoundError: No module named 'onnxruntime.capi.onnxruntime_pybind11_state'`
 
 #### Q3: 為什麼不打包 `webdriver/`, `assets/`, `www/` 目錄？
@@ -505,28 +505,28 @@ excludes=[
 - 下載並安裝 [VC++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe)
 - 或在發布 ZIP 中包含安裝程式
 
-#### 錯誤 3: `ddddocr` 初始化失敗
+#### 錯誤 3: 驗證碼辨識初始化失敗
 
 **症狀**：
 ```
-Error: ddddocr initialization failed
 ModuleNotFoundError: No module named 'onnxruntime.capi.onnxruntime_pybind11_state'
 ```
+或執行 `nodriver_tixcraft.exe --self-test` 時顯示 `OCR self-test FAILED`。
 
 **解決方案**：
 1. 確認 `.spec` 中包含：
    ```python
    hiddenimports=[
-       'ddddocr',
+       'ocr_engine',
        'onnxruntime',
        'onnxruntime.capi.onnxruntime_pybind11_state',
    ],
    ```
-2. 確認使用 `collect_data_files('ddddocr')` 收集資料檔案：
+2. 確認 `datas` 把內建模型放進 `_internal/ocr_models`：
    ```python
-   from PyInstaller.utils.hooks import collect_data_files
-   datas = collect_data_files('ddddocr')
+   datas = [('../src/ocr_models', 'ocr_models')]
    ```
+3. 執行 `python build_scripts/build_local.py`，它會檢查內建模型是否打包，並讓打包結果實際辨識一張測試圖。
 
 #### 錯誤 4: 程式找不到 `webdriver/`, `assets/`, `www/` 目錄
 
@@ -582,7 +582,7 @@ python -m PyInstaller build_scripts/nodriver_tixcraft.spec --clean --noconfirm -
 **手動檢查依賴是否完整**：
 ```bash
 cd dist/tickets_hunter/_internal
-dir | findstr /I "ddddocr"
+dir | findstr /I "ocr_models"
 dir | findstr /I "zendriver"
 dir | findstr /I "onnxruntime"
 ```
@@ -725,47 +725,12 @@ signtool sign /f certificate.pfx /p password /t http://timestamp.digicert.com di
 - 避免 Windows SmartScreen 警告
 - 增強使用者信任
 
-### 🎯 替代方案：Nuitka
-
-**Nuitka**：將 Python 編譯為 C++，而非打包
-
-**優點**：
-- 執行速度更快（接近原生）
-- 檔案大小更小（100-150MB vs 200-300MB）
-
-**缺點**：
-- 打包時間更長（5-10 分鐘）
-- 相容性較差（某些套件不支援）
-
-**安裝**：
-```bash
-pip install nuitka
-pip install ordered-set
-```
-
-**編譯**：
-```bash
-nuitka --standalone ^
-    --onefile ^
-    --windows-console-mode=force ^
-    --include-data-dir=webdriver=webdriver ^
-    --include-data-file=settings.json=settings.json ^
-    --output-dir=dist_nuitka ^
-    --output-filename=nodriver_tixcraft.exe ^
-    src/nodriver_tixcraft.py
-```
-
-**Tickets Hunter 策略**：
-- 目前使用 PyInstaller（成熟、相容性好）
-- Nuitka 作為未來最佳化選項
-
 ---
 
 ## 參考資源
 
 ### 官方文件
 - [PyInstaller 官方文件](https://pyinstaller.org/en/stable/)
-- [Nuitka 官方文件](https://nuitka.net/doc/)
 - [UPX 壓縮工具](https://upx.github.io/)
 
 ### 專案內部文件
@@ -780,6 +745,6 @@ nuitka --standalone ^
 ---
 
 **文件版本**: 2.1
-**最後更新**: 2026-03-09
+**最後更新**: 2026-12-28
 **適用專案**: Tickets Hunter
-**測試環境**: Windows 10/11, Python 3.10.11
+**測試環境**: Windows 10/11 與 macOS 15（Apple Silicon）, Python 3.14.11

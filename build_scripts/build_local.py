@@ -3,7 +3,7 @@
 
 PyInstaller cannot cross-compile: the frozen bundle carries this machine's
 Python runtime and the compiled extensions that came with it (onnxruntime
-behind ddddocr, cryptography). A Windows run produces only a Windows build and
+behind the captcha OCR, cryptography). A Windows run produces only a Windows build and
 a macOS run only a macOS build, so verifying both platforms means running this
 on both.
 
@@ -40,8 +40,8 @@ EXE_SUFFIX = ".exe" if IS_WINDOWS else ""
 SPECS = ["nodriver_tixcraft", "settings"]
 
 # Two smoke checks run the frozen bot: --help proves the import chain loaded,
-# and --self-test proves OCR works, which --help cannot because the ddddocr
-# import is wrapped in try/except.
+# and --self-test proves OCR works, which --help cannot because the
+# ocr_engine import is wrapped in try/except.
 SMOKE_TIMEOUT = 120
 
 results = []
@@ -61,7 +61,7 @@ def run(cmd, **kwargs):
 
 def preflight():
     print("\n[1/5] Preflight")
-    step("python >= 3.11", sys.version_info >= (3, 11),
+    step("python >= 3.12", sys.version_info >= (3, 12),
          f"running {sys.version.split()[0]}")
 
     proc = run([sys.executable, "-m", "PyInstaller", "--version"],
@@ -72,14 +72,14 @@ def preflight():
     step("PyInstaller installed", True, proc.stdout.strip())
 
     missing = []
-    for mod in ("ddddocr", "zendriver", "tornado", "cryptography"):
+    for mod in ("onnxruntime", "zendriver", "tornado", "cryptography"):
         probe = run([sys.executable, "-c", f"import {mod}"],
                     capture_output=True, text=True)
         if probe.returncode != 0:
             missing.append(mod)
     return step("core imports work in this interpreter", not missing,
                 f"missing: {', '.join(missing)}" if missing else
-                "ddddocr, zendriver, tornado, cryptography")
+                "onnxruntime, zendriver, tornado, cryptography")
 
 
 def build():
@@ -160,13 +160,20 @@ def verify_layout():
     ok &= step("www/settings.html present",
                (STAGE / "www" / "settings.html").is_file())
 
-    # ddddocr ships its ONNX model as a data file. PyInstaller collects it via
-    # collect_data_files(), and a silent miss turns into "OCR always fails" at
-    # run time rather than a build error, so it is checked explicitly.
-    onnx = list((STAGE / "_internal").rglob("*.onnx"))
-    ok &= step("ddddocr model bundled", bool(onnx),
-               f"{len(onnx)} .onnx file(s)" if onnx else
-               "no .onnx under _internal")
+    # ocr_engine.py loads its builtin models from _internal/ocr_models, which
+    # only the spec files' datas entry puts there. A silent miss turns into
+    # "OCR always fails" at run time rather than a build error, so each model
+    # is checked explicitly.
+    models = STAGE / "_internal" / "ocr_models"
+    missing = [f"{name}/{part}" for name in ("default", "beta")
+               for part in ("model.onnx", "charsets.json")
+               if not (models / name / part).is_file()]
+    ok &= step("builtin OCR models bundled", not missing,
+               f"missing: {', '.join(missing)}" if missing else
+               "default and beta under _internal/ocr_models")
+
+    # OpenCV left with ddddocr; it must not ride back in on a stale venv.
+    ok &= step("cv2 excluded", not (STAGE / "_internal" / "cv2").exists())
 
     # The spec files exclude these to keep the bundle small; confirm it held.
     for unwanted in ("torch", "matplotlib", "IPython"):
@@ -220,7 +227,7 @@ def smoke():
     if code != 0:
         print_tail(output)
         return step("OCR self-test", False, f"exit {code}")
-    return step("OCR self-test", True, "both models read the test image")
+    return step("OCR self-test", True, "every bundled model read the test image")
 
 
 def clear_quarantine():

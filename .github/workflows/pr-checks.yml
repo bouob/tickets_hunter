@@ -24,7 +24,7 @@ jobs:
 
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.11.9"
+          python-version: "3.14.11"
 
       - name: Run PR checks
         run: python .github/scripts/pr_checks.py --base "origin/${{ github.base_ref }}"

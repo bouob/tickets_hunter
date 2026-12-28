@@ -9,12 +9,11 @@ import os
 import pathlib
 import platform
 import random
-import ssl
+import re
 import subprocess
 import sys
 import threading
 import time
-import warnings
 import webbrowser
 from datetime import datetime
 
@@ -27,7 +26,6 @@ if sys.platform == 'win32':
 
 import zendriver as uc
 from zendriver import cdp
-from urllib3.exceptions import InsecureRequestWarning
 import urllib.parse
 
 import util
@@ -35,7 +33,7 @@ import settings
 from NonBrowser import NonBrowser
 
 try:
-    import ddddocr
+    import ocr_engine
 except Exception as exc:
     print(exc)
     pass
@@ -64,8 +62,6 @@ CONST_TICKET_SIGN_IN_URL = "https://ticket.com.tw/application/utk13/utk1306_.asp
 CONST_UDN_SIGN_IN_URL = "https://tickets.udnfunlife.com/application/UTK01/UTK0101_.aspx"
 CONST_URBTIX_SIGN_IN_URL = "https://www.urbtix.hk/member-login"
 
-warnings.simplefilter('ignore',InsecureRequestWarning)
-ssl._create_default_https_context = ssl._create_unverified_context
 logging.basicConfig()
 logger = logging.getLogger('logger')
 
@@ -74,7 +70,7 @@ async def nodriver_goto_homepage(driver, config_dict):
     debug = util.create_debug_logger(config_dict)
     tab = None
     homepage = config_dict["homepage"]
-    if 'kktix.c' in homepage:
+    if util.is_site_url(homepage, 'kktix.com', 'kktix.cc'):
         # for like human.
         try:
             tab = await driver.get(homepage)
@@ -88,29 +84,29 @@ async def nodriver_goto_homepage(driver, config_dict):
             if not is_kktix_login_page(homepage):
                 homepage = CONST_KKTIX_SIGN_IN_URL % (homepage)
 
-    if 'famiticket.com' in homepage:
+    if util.is_site_url(homepage, 'famiticket.com.tw', 'famiticket.com'):
         if len(config_dict["accounts"]["fami_account"])>0:
             homepage = CONST_FAMI_SIGN_IN_URL
 
-    if 'kham.com' in homepage:
+    if util.is_site_url(homepage, 'kham.com.tw'):
         if len(config_dict["accounts"]["kham_account"])>0:
             homepage = CONST_KHAM_SIGN_IN_URL
 
-    if 'ticket.com.tw' in homepage:
+    if is_ticket_com_tw_url(homepage):
         if len(config_dict["accounts"]["ticket_account"])>0:
             homepage = CONST_TICKET_SIGN_IN_URL
 
-    if 'udnfunlife.com' in homepage:
+    if util.is_site_url(homepage, 'udnfunlife.com'):
         if len(config_dict["accounts"]["udn_account"])>0:
             homepage = CONST_UDN_SIGN_IN_URL
 
-    if 'urbtix.hk' in homepage:
+    if util.is_site_url(homepage, 'urbtix.hk'):
         if len(config_dict["accounts"]["urbtix_account"])>0:
             homepage = CONST_URBTIX_SIGN_IN_URL
 
-    if 'cityline.com' in homepage:
+    if util.is_site_url(homepage, 'cityline.com', 'cityline.com.hk'):
         if len(config_dict["accounts"]["cityline_account"])>0:
-            if 'cityline.com.hk' in homepage:
+            if util.is_site_url(homepage, 'cityline.com.hk'):
                 # HK events (shows.cityline.com.hk) live on the .com.hk realm and their
                 # venue (venue.cityline.com.hk) only honours a .com.hk session. Logging in
                 # on the global .com site would force a second login at the venue, so sign
@@ -119,9 +115,9 @@ async def nodriver_goto_homepage(driver, config_dict):
             else:
                 homepage = CONST_CITYLINE_SIGN_IN_URL
 
-    if 'hkticketing.com' in homepage:
+    if util.is_site_url(homepage, 'hkticketing.com'):
         if len(config_dict["accounts"]["hkticketing_account"])>0:
-            if 'hkt.hkticketing.com' in homepage:
+            if util.is_site_url(homepage, 'hkt.hkticketing.com'):
                 # Type02: hkt.hkticketing.com SPA
                 homepage = CONST_HKTICKETING_TYPE02_SIGN_IN_URL
             else:
@@ -129,8 +125,8 @@ async def nodriver_goto_homepage(driver, config_dict):
                 homepage = CONST_HKTICKETING_SIGN_IN_URL
 
     # https://ticketplus.com.tw/*
-    if 'ticketplus.com.tw' in homepage:
-        if len(config_dict["accounts"]["ticketplus_account"]) > 1:
+    if util.is_site_url(homepage, 'ticketplus.com.tw'):
+        if is_ticketplus_account_configured(config_dict):
             homepage = "https://ticketplus.com.tw/"
 
     try:
@@ -140,29 +136,29 @@ async def nodriver_goto_homepage(driver, config_dict):
         print(f"[ERROR] Failed to navigate to homepage: {e}")
 
     tixcraft_family = False
-    if 'tixcraft.com' in homepage:
+    if util.is_site_url(homepage, 'tixcraft.com'):
         tixcraft_family = True
 
-    if 'indievox.com' in homepage:
+    if util.is_site_url(homepage, 'indievox.com'):
         tixcraft_family = True
 
-    if 'ticketmaster.' in homepage:
+    if util.is_ticketmaster_url(homepage):
         tixcraft_family = True
 
     if tixcraft_family:
         # Determine correct cookie domain and name based on homepage
         # Each site uses different session cookie names (Issue #207)
-        if 'ticketmaster.sg' in homepage:
+        if util.is_site_url(homepage, 'ticketmaster.sg'):
             cookie_domain = "ticketmaster.sg"
             cookie_name = "TIXPUISID"
-        elif 'ticketmaster.ph' in homepage:
+        elif util.is_site_url(homepage, 'ticketmaster.ph'):
             # Same TixCraft engine and session cookie as SG (Issue #337)
             cookie_domain = "ticketmaster.ph"
             cookie_name = "TIXPUISID"
-        elif 'ticketmaster.com' in homepage:
+        elif util.is_site_url(homepage, 'ticketmaster.com'):
             cookie_domain = ".ticketmaster.com"
             cookie_name = "TIXUISID"
-        elif 'indievox.com' in homepage:
+        elif util.is_site_url(homepage, 'indievox.com'):
             cookie_domain = "www.indievox.com"
             cookie_name = "IVUISID"
         else:
@@ -185,17 +181,17 @@ async def nodriver_goto_homepage(driver, config_dict):
                         domain=cookie_domain
                     ))
                     # Delete cookies from alternate domain to avoid conflicts
-                    if 'indievox.com' in homepage:
+                    if util.is_site_url(homepage, 'indievox.com'):
                         await tab.send(cdp.network.delete_cookies(
                             name=cookie_name,
                             domain=".indievox.com"
                         ))
-                    if 'ticketmaster.sg' in homepage:
+                    if util.is_site_url(homepage, 'ticketmaster.sg'):
                         await tab.send(cdp.network.delete_cookies(
                             name=cookie_name,
                             domain=".ticketmaster.sg"
                         ))
-                    if 'ticketmaster.ph' in homepage:
+                    if util.is_site_url(homepage, 'ticketmaster.ph'):
                         await tab.send(cdp.network.delete_cookies(
                             name=cookie_name,
                             domain=".ticketmaster.ph"
@@ -249,7 +245,7 @@ async def nodriver_goto_homepage(driver, config_dict):
 
                 debug.log(f"[TIXCRAFT] {cookie_name} cookie set successfully (fallback method)")
 
-    if 'ibon.com' in homepage:
+    if util.is_site_url(homepage, 'ibon.com.tw'):
         # ibon fires a window.alert() on homepage load ("會員登入方式調整").
         # Register the global handler now so any future alert is auto-dismissed,
         # then clear the dialog that already opened during the driver.get() above
@@ -259,7 +255,7 @@ async def nodriver_goto_homepage(driver, config_dict):
 
         # Special handling for tour.ibon.com.tw:
         # Need to visit ticket.ibon.com.tw first to complete OAuth and get _at_e token
-        is_tour_ibon = 'tour.ibon.com.tw' in homepage
+        is_tour_ibon = util.is_site_url(homepage, 'tour.ibon.com.tw')
         original_homepage = homepage
 
         if is_tour_ibon:
@@ -312,7 +308,7 @@ async def nodriver_goto_homepage(driver, config_dict):
         # 這樣可以避免完全中斷搶票流程
 
     # FunOne cookie injection (same pattern as TixCraft/iBon)
-    if 'tickets.funone.io' in homepage:
+    if util.is_site_url(homepage, 'tickets.funone.io'):
         funone_cookie = config_dict["accounts"].get("funone_session_cookie", "").strip()
         if len(funone_cookie) > 1:
             debug.log(f"[FUNONE] Setting ticket_session cookie, length: {len(funone_cookie)}")
@@ -363,7 +359,7 @@ async def nodrver_block_urls(tab, config_dict):
     """
     # Determine target platform from homepage URL
     homepage = config_dict.get("homepage", "")
-    is_ticketplus = 'ticketplus.com.tw' in homepage
+    is_ticketplus = util.is_site_url(homepage, 'ticketplus.com.tw')
 
     NETWORK_BLOCKED_URLS = [
         # General tracking and analytics
@@ -714,6 +710,8 @@ async def reload_config(config_dict, last_mtime, config_filepath):
                     for field in adv_fields:
                         if field in new_config["advanced"]:
                             config_dict["advanced"][field] = new_config["advanced"][field]
+                    # The file did not go through settings.migrate_config here.
+                    settings.normalize_reload_interval(config_dict["advanced"])
 
                 print("Configuration reloaded from " + os.path.basename(config_filepath))
                 return config_dict, current_mtime
@@ -721,6 +719,19 @@ async def reload_config(config_dict, last_mtime, config_filepath):
         print(f"[WARNING] Failed to reload config: {e}")
 
     return config_dict, last_mtime
+
+def hide_url_values(text):
+    """Replace the parameter values of every URL in text with ***.
+
+    Order pages carry a member id in the URL, and users paste their log into
+    bug reports. The parameter names stay, to tell the pages apart.
+    """
+    def hide(match):
+        return match[1] + re.sub(r"=[^&#]*|(?<=[?&])[^=&#]+(?=[&#]|$)",
+                                 lambda part: "=***" if part[0].startswith("=") else "***", match[2])
+
+    return re.sub(r"(https?://[^\s?#'\"<>]+)([?#][^\s'\"<>]*)", hide, text)
+
 
 async def main(args):
     # Derive instance id for multi-instance isolation:
@@ -755,7 +766,7 @@ async def main(args):
         if _show_timestamp:
             prefix_parts.append(datetime.now().strftime("[%H:%M:%S]"))
         prefix_parts.append(_instance_tag)
-        _original_print(*prefix_parts, *args_p, **kwargs_p)
+        _original_print(*prefix_parts, *(hide_url_values(str(arg)) for arg in args_p), **kwargs_p)
     builtins.print = _prefixed_print
 
     driver = None
@@ -768,6 +779,7 @@ async def main(args):
         # Failed to connect to browser
         # One of the causes could be when you are running as root.
         # In that case you need to pass no_sandbox=True
+        install_change_tolerant_tab()
         #driver = await uc.start(conf, sandbox=sandbox, headless=config_dict["advanced"]["headless"])
         driver = await uc.start(conf)
         if not driver is None:
@@ -826,12 +838,13 @@ async def main(args):
         if config_dict["ocr_captcha"]["enable"]:
             ocr = create_ocr_for_platform(config_dict)
             if ocr is None:
-                ocr = ddddocr.DdddOcr(show_ad=False, beta=config_dict["ocr_captcha"]["beta"])
+                ocr = ocr_engine.CaptchaOcr(beta=config_dict["ocr_captcha"]["beta"])
                 ocr.set_ranges(1)
             Captcha_Browser = NonBrowser()
             if len(config_dict["accounts"]["tixcraft_sid"]) > 1:
                 #set_non_browser_cookies(driver, config_dict["homepage"], Captcha_Browser)
                 pass
+            warm_up_ocr(ocr)
     except Exception as exc:
         debug = util.create_debug_logger(config_dict)
         debug.log(f"[OCR INIT] Failed to initialize OCR: {exc}")
@@ -936,7 +949,7 @@ async def main(args):
             last_url = url
 
         if is_maxbot_paused:
-            if 'kktix.c' in url:
+            if util.is_site_or_queue_url(url, 'kktix.com', 'kktix.cc'):
                 await nodriver_kktix_paused_main(tab, url, config_dict)
             # sleep more when paused.
             await asyncio.sleep(0.1)
@@ -978,7 +991,7 @@ async def main(args):
                         print("[CLOUDFLARE] Max failures reached, waiting for URL change to retry")
 
         # for kktix.cc and kktix.com
-        if 'kktix.c' in url:
+        if util.is_site_or_queue_url(url, 'kktix.com', 'kktix.cc'):
             is_quit_bot = await nodriver_kktix_main(tab, url, config_dict)
             if is_quit_bot:
                 # 不自動暫停：讓多開實例可獨立運作
@@ -986,13 +999,13 @@ async def main(args):
                 is_quit_bot = False
 
         tixcraft_family = False
-        if 'tixcraft.com' in url:
+        if util.is_site_or_queue_url(url, 'tixcraft.com'):
             tixcraft_family = True
 
-        if 'indievox.com' in url:
+        if util.is_site_or_queue_url(url, 'indievox.com'):
             tixcraft_family = True
 
-        if 'ticketmaster.' in url:
+        if util.is_ticketmaster_url(url) or util.is_site_or_queue_url(url, 'ticketmaster.'):
             tixcraft_family = True
 
         if tixcraft_family:
@@ -1002,20 +1015,20 @@ async def main(args):
                 # 保留 is_quit_bot = False 以防止程式結束，但不建立暫停檔案
                 is_quit_bot = False
 
-        if 'famiticket.com' in url:
+        if util.is_site_or_queue_url(url, 'famiticket.com.tw', 'famiticket.com'):
             await nodriver_famiticket_main(tab, url, config_dict)
 
-        if 'ibon.com' in url:
+        if util.is_site_or_queue_url(url, 'ibon.com.tw'):
             await nodriver_ibon_main(tab, url, config_dict, ocr, Captcha_Browser)
 
         kham_family = False
-        if 'kham.com.tw' in url:
+        if util.is_site_or_queue_url(url, 'kham.com.tw'):
             kham_family = True
 
-        if 'ticket.com.tw' in url:
+        if is_ticket_com_tw_url(url):
             kham_family = True
 
-        if 'tickets.udnfunlife.com' in url:
+        if util.is_site_or_queue_url(url, 'tickets.udnfunlife.com'):
             kham_family = True
 
         # 中職售票 (中信兄弟 / 味全龍 / 富邦悍將, plus 中信特攻 / 富邦勇士 basketball): the RWD build of the same UTK system
@@ -1027,11 +1040,11 @@ async def main(args):
 
         # https://ticketplus.com.tw/*
         # Stop after a purchase until the user opens an activity page again (#422).
-        if ticketplus_purchase_done and 'ticketplus.com' in url and is_ticketplus_event_page(url):
+        if ticketplus_purchase_done and util.is_site_or_queue_url(url, 'ticketplus.com.tw') and is_ticketplus_event_page(url):
             print("[TICKETPLUS] Activity page opened after purchase, resuming")
             ticketplus_purchase_done = False
 
-        if 'ticketplus.com' in url and not ticketplus_purchase_done:
+        if util.is_site_or_queue_url(url, 'ticketplus.com.tw') and not ticketplus_purchase_done:
             tp_status = await nodriver_ticketplus_main(tab, url, config_dict, ocr, Captcha_Browser)
 
             if isinstance(tp_status, dict):
@@ -1044,33 +1057,33 @@ async def main(args):
                         print("[SUCCESS] TicketPlus on confirmation page, booking successful")
                         ticketplus_purchase_done = True
 
-        if 'urbtix.hk' in url:
+        if util.is_site_or_queue_url(url, 'urbtix.hk'):
             #urbtix_main(driver, url, config_dict)
             pass
 
-        if 'cityline.com' in url:
+        if util.is_site_or_queue_url(url, 'cityline.com', 'cityline.com.hk'):
             tab = await nodriver_cityline_main(tab, url, config_dict)
 
         softix_family = False
-        if 'hkticketing.com' in url:
+        if util.is_site_or_queue_url(url, 'hkticketing.com'):
             softix_family = True
-        if 'galaxymacau.com' in url:
+        if util.is_site_or_queue_url(url, 'galaxymacau.com'):
             softix_family = True
-        if 'ticketek.com' in url:
+        if util.is_site_or_queue_url(url, 'ticketek.com', 'ticketek.com.au'):
             softix_family = True
         if softix_family:
             tab = await nodriver_hkticketing_main(tab, url, config_dict)
 
         # FunOne Tickets
-        if 'tickets.funone.io' in url:
+        if util.is_site_or_queue_url(url, 'tickets.funone.io'):
             tab = await nodriver_funone_main(tab, url, config_dict)
 
         # FANSI GO
-        if 'go.fansi.me' in url:
+        if util.is_site_or_queue_url(url, 'go.fansi.me'):
             tab = await nodriver_fansigo_main(tab, url, config_dict)
 
         # FANSI GO Cognito login
-        if FANSIGO_COGNITO_DOMAIN in url:
+        if util.is_site_url(url, FANSIGO_COGNITO_DOMAIN):
             await nodriver_fansigo_signin(tab, url, config_dict)
 
         # for facebook
@@ -1079,14 +1092,15 @@ async def main(args):
             await nodriver_facebook_main(tab, config_dict)
 
 def run_ocr_self_test():
-    """Load both OCR models and read one rendered image; 0 means OCR works.
+    """Load every bundled OCR model and read one rendered image; 0 means OCR works.
 
-    Run by build_scripts/build_local.py against the frozen binary: the ddddocr
-    import is wrapped in try/except, so a bundle with a broken onnxruntime or
-    cv2 still passes --help. Uses print because the build script reads it.
+    Run by build_scripts/build_local.py against the frozen binary: the
+    ocr_engine import is wrapped in try/except, so a bundle with a broken
+    onnxruntime or missing model files still passes --help. Uses print because
+    the build script reads it.
     """
     try:
-        import ddddocr
+        import ocr_engine
         from io import BytesIO
         from PIL import Image, ImageDraw, ImageFont
     except Exception as exc:
@@ -1103,7 +1117,8 @@ def run_ocr_self_test():
 
     models = [("universal", create_universal_ocr(settings.get_default_config()))]
     try:
-        models.append(("builtin", ddddocr.DdddOcr(show_ad=False)))
+        models.append(("builtin", ocr_engine.CaptchaOcr()))
+        models.append(("builtin beta", ocr_engine.CaptchaOcr(beta=True)))
     except Exception as exc:
         print(f"OCR self-test FAILED: builtin model did not load: {exc}")
         return 1

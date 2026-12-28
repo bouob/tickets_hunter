@@ -1,7 +1,7 @@
 # 函式結構分析與平台索引
 
 **文件說明**：提供 Tickets Hunter 專案的模組結構、核心函式索引、平台實作分析與功能完整度評分
-**最後更新**：2026-12-05
+**最後更新**：2026-12-22
 
 ---
 
@@ -62,6 +62,7 @@
 - **nodriver_tixcraft.py** - NoDriver 版本主迴圈 + URL 路由
 - **nodriver_common.py** - 共用瀏覽器基礎設施（DOM 工具、暫停機制、Cloudflare、初始化）
 - **NonBrowser.py** - OCR 輔助模組（被 nodriver_tixcraft.py import）
+- **ocr_engine.py** - 驗證碼 OCR 引擎（`CaptchaOcr`：內建 default／beta 模型與自訓練模型的載入、前處理、CTC 解碼；葉節點模組，不匯入專案其他模組，內建模型在 `ocr_models/`）
 - **platforms/facebook.py** - Facebook 登入（2 函式）
 - **platforms/fansigo.py** - FANSI GO 平台（14 函式）
 - **platforms/cityline.py** - Cityline 平台（16 函式）
@@ -208,7 +209,8 @@ iBon 主流程
 ├── nodriver_ibon_date_auto_select           # ✅ (v1.3+ 性能優化)
 │   ├── nodriver_ibon_date_auto_select_pierce # (Shadow DOM 穿透)
 │   └── nodriver_ibon_date_auto_select_domsnapshot # (DOMSnapshot 快照)
-├── nodriver_ibon_event_area_auto_select     # ✅ (Angular SPA Event 頁面)
+├── nodriver_ibon_event_area_auto_select     # ✅ (Angular SPA Event 頁面，ibon 已停用)
+├── nodriver_ibon_new_event                  # ✅ (NewEvent 頁面：更新票區、選區、張數、下一步)
 ├── nodriver_ibon_area_auto_select           # ✅ (舊版 .aspx 頁面)
 ├── nodriver_ibon_ticket_number_auto_select  # ✅ (票數自動設定)
 ├── nodriver_ibon_keyin_captcha_code         # ✅ (驗證碼輸入)
@@ -282,7 +284,9 @@ KHAM 主流程 (含 UDN 售票網、Ticket.com.tw、中職售票 UTK RWD)，檔�
 ├── nodriver_kham_seat_auto_select       # ✅ 座位自動選擇核心（rwd=True：中職空位判斷；舞台上/下依座位圖位置排序）
 ├── nodriver_kham_seat_type_auto_select  # ✅ 票種自動選擇
 │
-├── UDN 專屬座位選擇模組
+├── UDN 專屬登入與座位選擇模組
+├── nodriver_udn_login                  # UDN 登入彈窗（圖片驗證碼或 reCAPTCHA）
+├── nodriver_udn_seat_page_main         # UDN UTK0205：選座位、逐張選票種、加入購物車
 ├── nodriver_udn_seat_auto_select        # ✅ UDN 座位自動選擇
 ├── nodriver_udn_seat_select_ticket_type # ✅ UDN 票種選擇
 └── nodriver_udn_seat_main              # ✅ UDN 座位選擇主流程
@@ -466,6 +470,7 @@ Cloudflare Turnstile
 ├── nodriver_resize_window               # nodriver_common.py
 ├── nodriver_current_url                 # nodriver_common.py
 ├── nodriver_overwrite_prefs             # nodriver_common.py
+├── install_change_tolerant_tab          # nodriver_common.py（頁面變動時查元素不漏抓，uc.start 前呼叫）
 └── cli                                  # nodriver_tixcraft.py
 ```
 
@@ -528,7 +533,8 @@ OCR 與驗證碼
 
 音訊與通知
 ├── play_mp3_async
-├── play_mp3
+├── play_mp3                             # Windows 走 winmm、macOS 走 afplay
+├── _play_sound_windows
 ├── build_discord_message                # ✅ Discord 訊息建構
 ├── send_discord_webhook                 # ✅ Discord Webhook 同步發送
 ├── send_discord_webhook_async           # ✅ Discord Webhook 非同步發送
@@ -626,7 +632,7 @@ with_pause_check(task_func, config_dict, *args, **kwargs)      # ✅
 
 #### 相關文件
 
-- [暫停機制範本](./coding_templates.md#暫停機制標準範本) - 完整實作範例
+- [暫停機制範本](./coding_templates.md#-暫停機制標準範本-zendriver-專用) - 完整實作範例
 - [暫停機制開發規範](./development_guide.md#暫停機制開發規範) - 開發原則與檢查清單
 
 ---
@@ -869,7 +875,8 @@ with_pause_check(task_func, config_dict, *args, **kwargs)      # ✅
 - `async nodriver_ibon_date_auto_select_domsnapshot()` - DOMSnapshot 快照 ✅
 - `async nodriver_ibon_ticket_agree()` - 同意條款 ✅
 - `async nodriver_ibon_allow_not_adjacent_seat()` - 非連續座位 ✅
-- `async nodriver_ibon_event_area_auto_select()` - Angular SPA Event 區域選擇 ✅
+- `async nodriver_ibon_event_area_auto_select()` - Angular SPA Event 區域選擇（ibon 已停用此頁面） ✅
+- `async nodriver_ibon_new_event()` - NewEvent 頁面：更新票區、選區、張數、下一步（電腦配位） ✅
 - `async nodriver_ibon_area_auto_select()` - 座位區域自動選擇 ✅
 - `async nodriver_ibon_ticket_number_auto_select()` - 票數自動設定 ✅
 - `async nodriver_ibon_keyin_captcha_code()` - 驗證碼輸入 ✅

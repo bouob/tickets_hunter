@@ -2,7 +2,7 @@
 
 **文件說明**：引導開發者完成 Tickets Hunter 環境設定、依賴套件安裝與開發環境準備
 **目標受眾**：開發者。一般使用者請改看 [guide/installation.md](../../guide/installation.md)
-**最後更新**：2026-09-15
+**最後更新**：2026-12-22
 
 ---
 
@@ -11,10 +11,10 @@
 ### 必要條件
 | 項目 | 需求 | 說明 |
 |------|------|------|
-| **Python** | **3.11**（推薦 3.11.9） | 完整支援所有功能 |
-| Python | 3.12 | 可能支援，部分套件相容性待驗證 |
-| Python | 3.10 以下 | ❌ 不支援（Pillow 13、tornado 6.6 需要 3.11 以上） |
-| Python | 3.13+ | ❌ 不支援（ddddocr 不相容） |
+| **Python** | **3.14**（推薦 3.14.11） | 完整支援所有功能 |
+| Python | 3.12、3.13 | 套件可安裝，未完整驗證 |
+| Python | 3.11 以下 | ❌ 不支援（numpy 2.5 需要 3.12 以上） |
+| Python | 3.15+ | ❌ 不支援（onnxruntime 1.32 尚無對應安裝套件） |
 | **Chrome** | 90+ | 建議使用最新穩定版 |
 | **作業系統** | Windows 10/11 | 主要支援平台 |
 | 作業系統 | macOS / Linux | 部分功能支援 |
@@ -35,13 +35,13 @@
 
 ### 方式二：從原始碼安裝
 
-#### 1. 安裝 Python 3.11
+#### 1. 安裝 Python 3.14
 ```bash
 # Windows - 從官網下載
 # https://www.python.org/downloads/
 
 # 確認版本
-python --version  # 應顯示 Python 3.11.x
+python --version  # 應顯示 Python 3.14.x
 ```
 
 > **注意**：安裝時請勾選「Add Python to PATH」
@@ -58,12 +58,12 @@ pip install -r requirement.txt
 ```
 
 #### 4. ZenDriver（已包含在 requirement.txt）
-`requirement.txt` 已鎖定 `zendriver==0.16.0`，第 3 步已一併安裝，安裝流程中不需要另外執行 `pip install zendriver`。
+`requirement.txt` 已鎖定 `zendriver==0.20.1`，第 3 步已一併安裝，安裝流程中不需要另外執行 `pip install zendriver`。
 
 > ZenDriver 是 nodriver 的活躍 fork，支援 Chrome 145+ 並有持續維護
 
 #### 5. OCR 驗證碼辨識（選用）
-`requirement.txt` 已鎖定 `ddddocr==1.5.6`，第 3 步已一併安裝，安裝流程中不需要另外執行 `pip install ddddocr`。
+驗證碼辨識由專案內建的 `src/ocr_engine.py` 負責，內建模型放在 `src/ocr_models/`，底層的 `onnxruntime` 已在第 3 步一併安裝。不需要安裝 `ddddocr` 或 OpenCV。
 
 ---
 
@@ -247,7 +247,7 @@ TicketPlus 搶票耗時: 1.823 秒
 
 **問題**：`ModuleNotFoundError` 或套件安裝失敗
 
-**解決**：確認使用 Python 3.11
+**解決**：確認使用 Python 3.14
 ```bash
 python --version
 
@@ -260,11 +260,11 @@ pip install -r requirement.txt
 
 ### OCR 功能無法使用
 
-**問題**：`ModuleNotFoundError: No module named 'ddddocr'`
+**問題**：`ModuleNotFoundError: No module named 'onnxruntime'`
 
-**解決**：
+**解決**：重新安裝相依套件。驗證碼辨識不再使用 `ddddocr` 套件，不需要另外安裝它。
 ```bash
-pip install ddddocr
+pip install -r requirement.txt
 ```
 
 ### ZenDriver 連線失敗
@@ -390,4 +390,4 @@ rm -f MAXBOT_INT28_IDLE.txt src/MAXBOT_INT28_IDLE.txt
 
 ---
 
-**最後更新**: 2026-09-15
+**最後更新**: 2026-12-22

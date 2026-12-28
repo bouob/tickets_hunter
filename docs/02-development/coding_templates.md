@@ -1,7 +1,7 @@
 # 搶票程式標準架構與範本
 
 **文件說明**：提供 Tickets Hunter 專案的程式碼範本、12 階段實作檢查清單與跨平台可重用程式碼片段
-**最後更新**：2026-06-10
+**最後更新**：2026-12-28
 
 ---
 
@@ -978,64 +978,40 @@ async def nodriver_platform_date_auto_select(tab, config_dict):
 
 ## 🛡️ **Cloudflare 驗證處理**
 
-### ZenDriver Cloudflare 處理
-**官方文件**: https://zendriver.dev/
+### 使用共用函式
+
+平台程式不要自己寫 Cloudflare 處理，一律呼叫 `src/nodriver_common.py` 的 `handle_cloudflare_challenge()`。它依序嘗試 CDP DOM 定位、文字標籤定位，最後才用 `verify_cf`，通過時回傳 `True`。
 
 ```python
-async def handle_cloudflare_verification(tab, config_dict):
-    """
-    處理 Cloudflare 驗證挑戰
-    """
-    debug = util.create_debug_logger(config_dict)
+from nodriver_common import handle_cloudflare_challenge
 
-    try:
-        # 使用 zendriver 內建方法
-        await tab.verify_cf()
-        debug.log("Cloudflare 驗證處理完成")
-    except AttributeError:
-        # 如果方法不存在，使用手動檢測
-        try:
-            current_url = tab.url
-            page_content = await tab.get_content()
-
-            if ("cloudflare" in current_url.lower() or
-                "cf-challenge" in current_url.lower() or
-                "Checking your browser" in page_content):
-
-                debug.log("偵測到 Cloudflare 驗證頁面，等待驗證完成...")
-
-                # 等待驗證完成
-                await tab.wait_for(cdp.page.load_event_fired)
-                time.sleep(5)
-
-        except Exception as manual_cf_e:
-            debug.log(f"Manual Cloudflare verification check: {manual_cf_e}")
-    except Exception as cf_e:
-        debug.log(f"Cloudflare verification error: {cf_e}")
+is_passed = await handle_cloudflare_challenge(tab, config_dict, max_retry=2)
 ```
 
-### 登入後 Cloudflare 處理範本
+### 登入頁範本
 ```python
 async def nodriver_{platform}_login(tab, config_dict):
-    """
-    登入後處理 Cloudflare 驗證
-    """
+    """登入頁有 Turnstile 時，先通過驗證再送出表單"""
     debug = util.create_debug_logger(config_dict)
 
-    # 執行登入操作
-    await submit_login_form(tab, config_dict)
+    turnstile_solved = await tab.evaluate('''
+        (function() {
+            const input = document.querySelector('input[name="cf-turnstile-response"]');
+            return !!(input && input.value);
+        })()
+    ''')
 
-    # 等待頁面響應，可能出現 Cloudflare 驗證
-    time.sleep(3)
-
-    # 處理 Cloudflare 驗證
-    await handle_cloudflare_verification(tab, config_dict)
+    # 每次載入頁面只嘗試一次，避免主迴圈反覆點擊
+    if not turnstile_solved and not _state.get("turnstile_attempted", False):
+        debug.log("[{PLATFORM} LOGIN] Turnstile not solved, attempting...")
+        await handle_cloudflare_challenge(tab, config_dict, max_retry=2)
+        _state["turnstile_attempted"] = True
 ```
 
 **注意事項**:
-- 需安裝 `opencv-python` 套件
-- 目前僅支援英文介面驗證
-- 建議在登入、頁面跳轉後呼叫
+- 等待一律用 `await tab.sleep()`，不要用 `time.sleep()`，後者會卡住整個事件迴圈
+- 離開登入頁時要重設 `_state["turnstile_attempted"]`
+- 實際範例見 `src/platforms/cityline.py` 與 `src/platforms/kktix.py`
 
 ---
 
@@ -1275,4 +1251,4 @@ print("elapsed time:", "{:.3f}".format(elapsed_time))
 - ✅ 提升整體系統可維護性
 ---
 
-**最後更新**: 2026-09-16
+**最後更新**: 2026-12-28
