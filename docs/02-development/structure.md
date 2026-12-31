@@ -562,7 +562,6 @@ OCR 與驗證碼
 └── get_token
 
 KKTIX 專用
-├── kktix_get_registerStatus
 └── kktix_get_event_code
 
 Cloudflare 模板匹配
